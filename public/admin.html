@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Administration — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container" id="main">
+    <p class="muted">Chargement de l'administration…</p>
+  </main>
+
+  <script type="module">
+    import {
+      api,
+      loadConfig,
+      getMe,
+      redirectToLogin,
+      mountNav,
+      statusBadge,
+      ORG_LABELS,
+      esc,
+    } from '/config.js';
+
+    const main = document.getElementById('main');
+
+    (async () => {
+      try {
+        const cfg = await loadConfig();
+        const me = await getMe();
+        if (!me) {
+          redirectToLogin('/admin.html');
+          return;
+        }
+        mountNav('/admin.html', me, cfg);
+
+        if (me.role !== 'admin') {
+          main.innerHTML = `
+            <h1>Accès réservé</h1>
+            <div class="notice notice-warn">Cette page est réservée à l'administrateur de la plateforme.</div>
+            <a class="btn btn-secondary" href="/">Retour au tableau de bord</a>
+          `;
+          return;
+        }
+
+        const { polls } = await api('polls');
+        const openCount = polls.filter((p) => p.status === 'open').length;
+        const closedCount = polls.filter((p) => p.status === 'closed').length;
+        const draftCount = polls.filter((p) => p.status === 'draft').length;
+
+        main.innerHTML = `
+          <div class="page-header">
+            <div>
+              <h1>Administration</h1>
+              <p class="muted" style="margin:0;">Gestion des rôles CVL / MDLE, paramètres et vue d'ensemble.</p>
+            </div>
+            <a class="btn btn-secondary" href="/scrutin/back.html">Ouvrir le back-office</a>
+          </div>
+
+          <section class="stats-row">
+            <div class="stat-card"><div class="stat-value">${polls.length}</div><div class="stat-label">Total consultations</div></div>
+            <div class="stat-card"><div class="stat-value">${openCount}</div><div class="stat-label">Ouvertes</div></div>
+            <div class="stat-card"><div class="stat-value">${closedCount}</div><div class="stat-label">Clôturées</div></div>
+            <div class="stat-card"><div class="stat-value">${draftCount}</div><div class="stat-label">Brouillons</div></div>
+          </section>
+
+          <div class="grid">
+            <section class="card card-accent" aria-labelledby="roles-title">
+              <h2 id="roles-title">Attribuer un rôle</h2>
+              <p class="muted small">Le compte doit déjà être inscrit sur la plateforme.</p>
+              <div id="role-msg"></div>
+              <form id="role-form">
+                <label class="field">
+                  Adresse e-mail du compte
+                  <input name="email" type="email" required placeholder="membre@exemple.fr">
+                </label>
+                <label class="field">
+                  Nouveau rôle
+                  <select name="role">
+                    <option value="student">Élève</option>
+                    <option value="cvl">CVL</option>
+                    <option value="mdle">MDLE</option>
+                    <option value="admin">Administrateur</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn-full">Mettre à jour le rôle</button>
+              </form>
+            </section>
+
+            <section class="card" aria-labelledby="cfg-title">
+              <h2 id="cfg-title">Paramètres actifs</h2>
+              <div class="table-wrap">
+                <table>
+                  <tbody>
+                    <tr><th>Établissement</th><td>${esc(cfg.school)}</td></tr>
+                    <tr><th>Seuil de confidentialité</th><td>${cfg.th} réponses</td></tr>
+                    <tr><th>Code du lycée</th><td>${cfg.code ? 'Activé' : 'Désactivé (inscription ouverte)'}</td></tr>
+                    <tr><th>Cursus configurés</th><td>${cfg.cursus.length ? esc(cfg.cursus.join(', ')) : 'Aucun'}</td></tr>
+                    <tr><th>Classes configurées</th><td>${cfg.classes.length ? `${cfg.classes.length} classe(s)` : 'Aucune'}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="muted small" style="margin:0;">Ces valeurs se modifient via les variables d'environnement Vercel.</p>
+            </section>
+          </div>
+
+          <section class="card" style="margin-top:1rem;" aria-labelledby="overview-title">
+            <h2 id="overview-title">Vue d'ensemble des consultations</h2>
+            ${
+              polls.length
+                ? `
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Titre</th>
+                          <th>Org.</th>
+                          <th>Statut</th>
+                          <th>Participation</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${polls
+                          .map(
+                            (p) => `
+                            <tr>
+                              <td>#${p.id}</td>
+                              <td><a href="/scrutin/#poll-${p.id}">${esc(p.title)}</a></td>
+                              <td>${esc(ORG_LABELS[p.org] || p.org)}</td>
+                              <td>${statusBadge(p.status)}</td>
+                              <td>${p.part != null ? `${p.part} / ${p.elig}` : '—'}</td>
+                            </tr>
+                          `
+                          )
+                          .join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                `
+                : `<p class="muted" style="margin:0;">Aucune consultation enregistrée.</p>`
+            }
+          </section>
+        `;
+
+        document.getElementById('role-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const msgEl = document.getElementById('role-msg');
+          msgEl.innerHTML = '';
+          const payload = Object.fromEntries(new FormData(e.target));
+          try {
+            await api('setrole', payload);
+            msgEl.innerHTML = `<div class="notice notice-ok" role="status">Rôle mis à jour pour ${esc(payload.email)}.</div>`;
+            e.target.reset();
+          } catch (err) {
+            msgEl.innerHTML = `<div class="notice notice-err" role="alert">${esc(err.message)}</div>`;
+          }
+        });
+      } catch (err) {
+        main.innerHTML = `
+          <h1>Erreur</h1>
+          <div class="notice notice-err" role="alert">${esc(err.message)}</div>
+          <div class="actions"><button type="button" onclick="location.reload()">Réessayer</button></div>
+        `;
+      }
+    })();
+  </script>
+</body>
+</html>

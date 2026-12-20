@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Connexion — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container-narrow">
+    <h1>Connexion</h1>
+    <p class="muted" id="school-sub">Accède aux consultations anonymes du CVL et de la MDLE.</p>
+
+    <div class="card card-accent">
+      <div id="msg"></div>
+      <form id="login-form" novalidate>
+        <label class="field">
+          Adresse e-mail
+          <input name="email" type="email" required autocomplete="email" placeholder="prenom.nom@exemple.fr">
+        </label>
+        <label class="field">
+          Mot de passe
+          <input name="password" type="password" required minlength="8" autocomplete="current-password" placeholder="8 caractères minimum">
+        </label>
+        <button type="submit" class="btn-full" id="submit-btn">Se connecter</button>
+      </form>
+      <hr class="divider">
+      <p class="muted small" style="margin:0;text-align:center;">
+        Pas encore de compte ? <a href="/register.html" id="reg-link">Créer un compte</a>
+      </p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { api, loadConfig, getMe, mountNav, safeReturnUrl, esc } from '/config.js';
+
+    const params = new URLSearchParams(location.search);
+    const nextUrl = safeReturnUrl(params.get('url'));
+    const msgEl = document.getElementById('msg');
+    const form = document.getElementById('login-form');
+    const submitBtn = document.getElementById('submit-btn');
+
+    if (nextUrl && nextUrl !== '/') {
+      document.getElementById('reg-link').href = '/register.html?url=' + encodeURIComponent(nextUrl);
+    }
+
+    function showNotice(text, type = 'err') {
+      msgEl.innerHTML = text ? `<div class="notice notice-${type}" role="alert">${esc(text)}</div>` : '';
+    }
+
+    (async () => {
+      const cfg = await loadConfig();
+      mountNav('/login.html', null, cfg);
+      document.getElementById('school-sub').textContent = `Consultations anonymes — ${cfg.school}.`;
+      if (cfg._error) {
+        showNotice(`Configuration indisponible : ${cfg._error}`, 'warn');
+      }
+      try {
+        const me = await getMe();
+        if (me) location.replace(nextUrl);
+      } catch {
+        // Non connecté ou serveur en cours de démarrage
+      }
+    })();
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showNotice('');
+      if (!form.reportValidity()) return;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Connexion…';
+      try {
+        const data = Object.fromEntries(new FormData(form));
+        await api('login', { email: data.email, password: data.password });
+        location.replace(nextUrl);
+      } catch (err) {
+        showNotice(err.message, 'err');
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Se connecter';
+      }
+    });
+  </script>
+</body>
+</html>

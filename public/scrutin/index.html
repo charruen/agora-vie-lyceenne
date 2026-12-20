@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Consultations — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container" id="main">
+    <p class="muted">Chargement des consultations…</p>
+  </main>
+
+  <script type="module">
+    import {
+      api,
+      loadConfig,
+      getMe,
+      redirectToLogin,
+      mountNav,
+      statusBadge,
+      ORG_LABELS,
+      TYPE_LABELS,
+      esc,
+    } from '/config.js';
+    import { exportPollCSV, exportPollJSON } from './export.js';
+
+    const main = document.getElementById('main');
+    let cfg, me, polls = [];
+    let activeFilter = 'all';
+    const dimSelection = new Map(); // pollId -> 'all' | 'voie' | 'niveau' | 'cursus' | 'classe'
+    let feedback = null;
+
+    function renderBars(options, counts, total) {
+      return options
+        .map((opt, i) => {
+          const val = counts[i] || 0;
+          const pct = total ? Math.round((100 * val) / total) : 0;
+          return `
+            <div class="bar-row">
+              <div class="bar-label">
+                <span>${esc(opt)}</span>
+                <span><strong>${val}</strong> (${pct} %)</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="transform:scaleX(${total ? val / total : 0});"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function renderBreakdownTable(poll, dim, label) {
+      const groupObj = poll.results?.by?.[dim] || {};
+      const keys = Object.keys(groupObj);
+      if (!keys.length) return `<p class="muted small">Aucune donnée disponible pour « ${esc(label)} ».</p>`;
+
+      return `
+        <h4>${esc(label)}</h4>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Groupe</th>
+                <th>Votants</th>
+                ${poll.options.map((o) => `<th>${esc(o)}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${keys
+                .map((name) => {
+                  const g = groupObj[name];
+                  if (!g) {
+                    return `<tr><td>${esc(name)}</td><td colspan="${poll.options.length + 1}" class="muted">Masqué (moins de ${cfg.th} réponses)</td></tr>`;
+                  }
+                  return `<tr><td>${esc(name)}</td><td>${g.n}</td>${g.c
+                    .map((c) => `<td>${Math.round((100 * c) / g.n)} %</td>`)
+                    .join('')}</tr>`;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderResults(poll) {
+      const r = poll.results;
+      if (!r) return '';
+      const partInfo =
+        poll.part != null
+          ? `<p class="muted small">${poll.part} participant${poll.part > 1 ? 's' : ''} sur ${poll.elig} élève${poll.elig > 1 ? 's' : ''} concerné${poll.elig > 1 ? 's' : ''}.</p>`
+          : '';
+
+      if (!r.total) {
+        return `${partInfo}<div class="notice notice-warn">Pas encore assez de réponses (seuil minimum : ${cfg.th}) pour afficher les résultats.</div>`;
+      }
+
+      const sel = dimSelection.get(poll.id) || 'all';
+      const dims = [
+        ['all', 'Vue globale'],
+        ['voie', 'Par voie'],
+        ['niveau', 'Par niveau'],
+        ['cursus', 'Par cursus'],
+        ['classe', 'Par classe'],
+      ];
+
+      let breakdownHtml = '';
+      if (sel === 'all') {
+        breakdownHtml = renderBars(poll.options, r.total.c, r.total.n) +
+          `<p class="muted small">${r.total.n} votant${r.total.n > 1 ? 's' : ''} comptabilisé${r.total.n > 1 ? 's' : ''}.</p>`;
+      } else {
+        const label = dims.find((d) => d[0] === sel)?.[1] || sel;
+        breakdownHtml = renderBreakdownTable(poll, sel, label);
+      }
+
+      return `
+        <hr class="divider">
+        ${partInfo}
+        <div class="segmented" role="group" aria-label="Ventilation des résultats">
+          ${dims
+            .map(
+              ([k, lbl]) =>
+                `<button type="button" class="seg-btn" data-dim-poll="${poll.id}" data-dim="${k}" aria-pressed="${sel === k}">${esc(lbl)}</button>`
+            )
+            .join('')}
+        </div>
+        ${breakdownHtml}
+        <div class="actions">
+          <button type="button" class="btn-secondary btn-sm" data-export-csv="${poll.id}">Exporter CSV</button>
+          <button type="button" class="btn-secondary btn-sm" data-export-json="${poll.id}">Exporter JSON</button>
+        </div>
+      `;
+    }
+
+    function renderVoteForm(poll) {
+      if (poll.voted) {
+        return `<div class="notice notice-ok" style="margin-top:0.75rem;margin-bottom:0;">Tu as déjà participé à cette consultation. Merci pour ton vote anonyme.</div>`;
+      }
+      if (poll.status !== 'open') return '';
+      if (!poll.eligible) {
+        return `<div class="notice notice-info" style="margin-top:0.75rem;margin-bottom:0;">Tu n'es pas dans le public ciblé par cette consultation.</div>`;
+      }
+
+      const inputType = poll.maxc > 1 ? 'checkbox' : 'radio';
+      return `
+        <form class="vote-form" data-poll="${poll.id}" style="margin-top:0.75rem;">
+          ${poll.maxc > 1 ? `<p class="muted small">Choisis jusqu'à ${poll.maxc} réponses.</p>` : ''}
+          ${poll.options
+            .map(
+              (opt, idx) => `
+              <label class="option">
+                <input type="${inputType}" name="rep-${poll.id}" value="${idx}" ${inputType === 'radio' ? 'required' : ''}>
+                <span>${esc(opt)}</span>
+              </label>
+            `
+            )
+            .join('')}
+          <div class="vote-err"></div>
+          <div class="actions">
+            <button type="submit">Envoyer mon vote anonyme</button>
+          </div>
+        </form>
+      `;
+    }
+
+    function render() {
+      const filtered = polls.filter((p) => {
+        if (activeFilter === 'open') return p.status === 'open';
+        if (activeFilter === 'closed') return p.status === 'closed';
+        if (activeFilter === 'draft') return p.status === 'draft';
+        return true;
+      });
+
+      const isStaff = me.role !== 'student';
+
+      main.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1>Consultations</h1>
+            <p class="muted" style="margin:0;">Vote anonyme et résultats agrégés ventilés (seuil de ${cfg.th} réponses).</p>
+          </div>
+          ${isStaff ? '<a class="btn btn-secondary" href="/scrutin/back.html">Gérer (Back-office)</a>' : ''}
+        </div>
+
+        ${feedback ? `<div class="notice notice-${feedback.type}" role="status">${esc(feedback.text)}</div>` : ''}
+
+        <div class="segmented" role="group" aria-label="Filtrer par statut">
+          <button type="button" class="seg-btn" data-filter="all" aria-pressed="${activeFilter === 'all'}">Toutes (${polls.length})</button>
+          <button type="button" class="seg-btn" data-filter="open" aria-pressed="${activeFilter === 'open'}">Ouvertes</button>
+          <button type="button" class="seg-btn" data-filter="closed" aria-pressed="${activeFilter === 'closed'}">Clôturées</button>
+          ${isStaff ? `<button type="button" class="seg-btn" data-filter="draft" aria-pressed="${activeFilter === 'draft'}">Brouillons</button>` : ''}
+        </div>
+
+        ${
+          filtered.length
+            ? filtered
+                .map(
+                  (p) => `
+                  <article class="card card-accent" id="poll-${p.id}">
+                    <div class="badges">
+                      <span class="badge">${esc(ORG_LABELS[p.org] || p.org)}</span>
+                      ${statusBadge(p.status)}
+                      <span class="badge">${esc(TYPE_LABELS[p.type] || p.type)}</span>
+                      ${p.status === 'closed' && p.published ? '<span class="badge badge-pub">Résultats publiés</span>' : ''}
+                    </div>
+                    <h2>${esc(p.title)}</h2>
+                    ${p.descr ? `<p class="muted">${esc(p.descr)}</p>` : ''}
+                    ${renderVoteForm(p)}
+                    ${p.results ? renderResults(p) : ''}
+                  </article>
+                `
+                )
+                .join('')
+            : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation ne correspond à ce filtre.</p></div>`
+        }
+      `;
+
+      main.querySelectorAll('[data-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeFilter = btn.dataset.filter;
+          render();
+        });
+      });
+
+      main.querySelectorAll('[data-dim-poll]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          dimSelection.set(Number(btn.dataset.dimPoll), btn.dataset.dim);
+          render();
+        });
+      });
+
+      main.querySelectorAll('[data-export-csv]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poll = polls.find((p) => p.id === Number(btn.dataset.exportCsv));
+          if (poll) exportPollCSV(poll, cfg.th);
+        });
+      });
+
+      main.querySelectorAll('[data-export-json]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poll = polls.find((p) => p.id === Number(btn.dataset.exportJson));
+          if (poll) exportPollJSON(poll, cfg.th);
+        });
+      });
+
+      main.querySelectorAll('.vote-form').forEach((form) => {
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const pollId = Number(form.dataset.poll);
+          const checked = [...form.querySelectorAll('input:checked')].map((i) => Number(i.value));
+          const errEl = form.querySelector('.vote-err');
+          errEl.innerHTML = '';
+
+          if (!checked.length) {
+            errEl.innerHTML = `<div class="notice notice-warn">Sélectionne au moins une réponse avant de voter.</div>`;
+            return;
+          }
+
+          const btn = form.querySelector('button[type="submit"]');
+          btn.disabled = true;
+          btn.textContent = 'Envoi…';
+          try {
+            await api('vote', { poll: pollId, rep: checked });
+            feedback = { type: 'ok', text: 'Ton vote anonyme a bien été enregistré.' };
+            const data = await api('polls');
+            polls = data.polls;
+            render();
+          } catch (err) {
+            errEl.innerHTML = `<div class="notice notice-err" role="alert">${esc(err.message)}</div>`;
+            btn.disabled = false;
+            btn.textContent = 'Envoyer mon vote anonyme';
+          }
+        });
+      });
+    }
+
+    (async () => {
+      try {
+        cfg = await loadConfig();
+        me = await getMe();
+        if (!me) {
+          redirectToLogin('/scrutin/');
+          return;
+        }
+        mountNav('/scrutin/', me, cfg);
+        const data = await api('polls');
+        polls = data.polls;
+        render();
+        if (location.hash) {
+          const target = document.querySelector(location.hash);
+          if (target) target.scrollIntoView({ block: 'start' });
+        }
+      } catch (err) {
+        main.innerHTML = `
+          <h1>Erreur</h1>
+          <div class="notice notice-err" role="alert">${esc(err.message)}</div>
+          <div class="actions"><button type="button" onclick="location.reload()">Réessayer</button></div>
+        `;
+      }
+    })();
+  </script>
+</body>
+</html>

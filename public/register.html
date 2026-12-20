@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Inscription — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container-narrow">
+    <h1>Créer un compte</h1>
+    <p class="muted" id="privacy-note">
+      Ton vote reste strictement anonyme. Ces informations servent uniquement aux statistiques par groupe, masquées sous 10 réponses.
+    </p>
+
+    <div class="card card-accent">
+      <div id="msg"></div>
+      <form id="register-form" novalidate>
+        <label class="field">
+          Adresse e-mail
+          <input name="email" type="email" required autocomplete="email" placeholder="prenom.nom@exemple.fr">
+        </label>
+        <label class="field">
+          Mot de passe (8 caractères minimum)
+          <input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="••••••••">
+        </label>
+
+        <label class="check" style="margin-bottom:0.85rem;">
+          <input type="checkbox" id="is-inst">
+          <span>Compte institutionnel CVL / MDLE (profil élève non requis)</span>
+        </label>
+
+        <div id="student-fields">
+          <div class="row-2">
+            <label class="field">
+              Voie
+              <select name="voie" id="voie" required></select>
+            </label>
+            <label class="field">
+              Niveau
+              <select name="niveau" id="niveau" required></select>
+            </label>
+          </div>
+
+          <div class="row-2" id="extra-groups"></div>
+          <div id="code-wrap"></div>
+        </div>
+
+        <button type="submit" class="btn-full" id="submit-btn">Créer mon compte</button>
+      </form>
+      <hr class="divider">
+      <p class="muted small" style="margin:0;text-align:center;">
+        Déjà un compte ? <a href="/login.html" id="login-link">Se connecter</a>
+      </p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { api, loadConfig, getMe, mountNav, safeReturnUrl, esc } from '/config.js';
+
+    const params = new URLSearchParams(location.search);
+    const nextUrl = safeReturnUrl(params.get('url'));
+    const msgEl = document.getElementById('msg');
+    const form = document.getElementById('register-form');
+    const submitBtn = document.getElementById('submit-btn');
+
+    if (nextUrl && nextUrl !== '/') {
+      document.getElementById('login-link').href = '/login.html?url=' + encodeURIComponent(nextUrl);
+    }
+
+    function showNotice(text, type = 'err') {
+      msgEl.innerHTML = text ? `<div class="notice notice-${type}" role="alert">${esc(text)}</div>` : '';
+    }
+
+    function fillSelect(el, items, allowEmpty = false) {
+      el.innerHTML =
+        (allowEmpty ? '<option value="">— Choisir —</option>' : '') +
+        items.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    }
+
+    (async () => {
+      const cfg = await loadConfig();
+      mountNav('/register.html', null, cfg);
+      document.getElementById('privacy-note').textContent =
+        `Ton vote reste strictement anonyme. Ces informations servent uniquement aux statistiques par groupe, masquées sous ${cfg.th} réponses.`;
+
+      if (cfg._error) {
+        showNotice(`Configuration indisponible : ${cfg._error}`, 'warn');
+      }
+
+      fillSelect(document.getElementById('voie'), cfg.voie, false);
+      fillSelect(document.getElementById('niveau'), cfg.niveau, false);
+
+      const extra = document.getElementById('extra-groups');
+      let extraHtml = '';
+      if (cfg.cursus.length) {
+        extraHtml += `<label class="field">Cursus<select name="cursus" required><option value="">— Choisir —</option>${cfg.cursus.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>`;
+      }
+      if (cfg.classes.length) {
+        extraHtml += `<label class="field">Classe<select name="classe" required><option value="">— Choisir —</option>${cfg.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>`;
+      }
+      extra.innerHTML = extraHtml;
+
+      if (cfg.code) {
+        document.getElementById('code-wrap').innerHTML = `
+          <label class="field">
+            Code du lycée
+            <input name="code" required autocomplete="off" placeholder="Code communiqué par le lycée">
+          </label>
+        `;
+      }
+
+      const instCheck = document.getElementById('is-inst');
+      const studentFields = document.getElementById('student-fields');
+      instCheck.addEventListener('change', () => {
+        const hide = instCheck.checked;
+        studentFields.hidden = hide;
+        studentFields.querySelectorAll('input, select').forEach((el) => {
+          el.disabled = hide;
+        });
+      });
+
+      try {
+        const me = await getMe();
+        if (me) location.replace(nextUrl);
+      } catch {
+        // Ignore si non connecté
+      }
+    })();
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showNotice('');
+      if (!form.reportValidity()) return;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Création…';
+      try {
+        const payload = Object.fromEntries(new FormData(form));
+        await api('register', payload);
+        location.replace(nextUrl);
+      } catch (err) {
+        showNotice(err.message, 'err');
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Créer mon compte';
+      }
+    });
+  </script>
+</body>
+</html>

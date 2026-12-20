@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Back-office CVL &amp; MDLE — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container" id="main">
+    <p class="muted">Chargement du back-office…</p>
+  </main>
+
+  <script type="module">
+    import {
+      api,
+      loadConfig,
+      getMe,
+      redirectToLogin,
+      mountNav,
+      statusBadge,
+      ORG_LABELS,
+      TYPE_LABELS,
+      esc,
+    } from '/config.js';
+    import { exportPollCSV, exportPollJSON } from './export.js';
+
+    const main = document.getElementById('main');
+    let cfg, me, polls = [];
+    let notice = null;
+
+    function checkboxGroup(key, title, items) {
+      if (!items.length) return '';
+      return `
+        <fieldset>
+          <legend>${esc(title)} (vide = tout le monde)</legend>
+          <div class="checks">
+            ${items
+              .map(
+                (item) =>
+                  `<label class="check"><input type="checkbox" name="c_${key}" value="${esc(item)}"><span>${esc(item)}</span></label>`
+              )
+              .join('')}
+          </div>
+        </fieldset>
+      `;
+    }
+
+    function render() {
+      main.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h1>Back-office</h1>
+            <p class="muted" style="margin:0;">Création, ouverture, clôture, publication et suppression des brouillons.</p>
+          </div>
+          <a class="btn btn-secondary" href="/scrutin/">Voir côté élèves</a>
+        </div>
+
+        ${notice ? `<div class="notice notice-${notice.type}" role="status">${esc(notice.text)}</div>` : ''}
+
+        <section class="card card-accent" aria-labelledby="create-title">
+          <h2 id="create-title">Nouvelle consultation (brouillon)</h2>
+          <form id="create-form">
+            <label class="field">
+              Question
+              <input name="title" required placeholder="Ex. Souhaitez-vous un distributeur de gourdes ?">
+            </label>
+            <label class="field">
+              Précisions (facultatif)
+              <input name="descr" placeholder="Contexte court pour les élèves">
+            </label>
+            <div class="row-2">
+              <label class="field">
+                Type de réponse
+                <select name="type" id="poll-type">
+                  <option value="single">Choix unique</option>
+                  <option value="multiple">Choix multiple</option>
+                  <option value="scale">Échelle de 1 à 5</option>
+                </select>
+              </label>
+              <label class="field" id="maxc-wrap" hidden>
+                Nombre de réponses max
+                <input name="maxc" type="number" min="2" max="10" value="2">
+              </label>
+              ${
+                me.role === 'admin'
+                  ? `<label class="field">Organisation<select name="org"><option value="cvl">CVL</option><option value="mdle">MDLE</option></select></label>`
+                  : ''
+              }
+            </div>
+            <label class="field" id="options-wrap">
+              Choix (un par ligne, 2 minimum)
+              <textarea name="options" rows="4" placeholder="Oui&#10;Non&#10;Sans avis"></textarea>
+            </label>
+            ${checkboxGroup('voie', 'Réservé aux voies', cfg.voie)}
+            ${checkboxGroup('niveau', 'Réservé aux niveaux', cfg.niveau)}
+            ${checkboxGroup('cursus', 'Réservé aux cursus', cfg.cursus)}
+            <div id="create-err"></div>
+            <button type="submit">Créer le brouillon</button>
+          </form>
+        </section>
+
+        <section aria-labelledby="list-title" style="margin-top:1.5rem;">
+          <h2 id="list-title">Consultations (${polls.length})</h2>
+          ${
+            polls.length
+              ? polls
+                  .map((p) => {
+                    let actionBtns = '';
+                    if (p.status === 'draft') {
+                      actionBtns = `
+                        <button type="button" class="btn-sm" data-set-poll="${p.id}" data-payload='{"status":"open"}'>Ouvrir le vote</button>
+                        <button type="button" class="btn-danger btn-sm" data-del-poll="${p.id}">Supprimer le brouillon</button>
+                      `;
+                    } else if (p.status === 'open') {
+                      actionBtns = `
+                        <button type="button" class="btn-secondary btn-sm" data-set-poll="${p.id}" data-payload='{"status":"closed"}'>Clôturer</button>
+                      `;
+                    } else {
+                      actionBtns = `
+                        <button type="button" class="btn-secondary btn-sm" data-set-poll="${p.id}" data-payload='{"published":${!p.published}}'>${
+                        p.published ? 'Masquer aux élèves' : 'Publier les résultats'
+                      }</button>
+                      `;
+                    }
+
+                    const exportBtns = p.results
+                      ? `
+                        <button type="button" class="btn-secondary btn-sm" data-export-csv="${p.id}">CSV</button>
+                        <button type="button" class="btn-secondary btn-sm" data-export-json="${p.id}">JSON</button>
+                      `
+                      : '';
+
+                    return `
+                      <article class="card">
+                        <div class="badges">
+                          <span class="badge">${esc(ORG_LABELS[p.org] || p.org)}</span>
+                          ${statusBadge(p.status)}
+                          <span class="badge">${esc(TYPE_LABELS[p.type] || p.type)}</span>
+                          ${p.status === 'closed' && p.published ? '<span class="badge badge-pub">Publié</span>' : ''}
+                        </div>
+                        <h3>${esc(p.title)}</h3>
+                        ${p.descr ? `<p class="muted small">${esc(p.descr)}</p>` : ''}
+                        <p class="muted small" style="margin-bottom:0.25rem;">
+                          ${p.part != null ? `${p.part} participant${p.part > 1 ? 's' : ''} / ${p.elig} éligible${p.elig > 1 ? 's' : ''}` : ''}
+                        </p>
+                        <div class="actions">
+                          ${actionBtns}
+                          ${exportBtns}
+                          <a class="btn btn-secondary btn-sm" href="/scrutin/#poll-${p.id}">Ouvrir</a>
+                        </div>
+                      </article>
+                    `;
+                  })
+                  .join('')
+              : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation créée pour le moment.</p></div>`
+          }
+        </section>
+      `;
+
+      const typeEl = document.getElementById('poll-type');
+      const maxcWrap = document.getElementById('maxc-wrap');
+      const optWrap = document.getElementById('options-wrap');
+      typeEl.addEventListener('change', () => {
+        maxcWrap.hidden = typeEl.value !== 'multiple';
+        optWrap.hidden = typeEl.value === 'scale';
+      });
+
+      document.getElementById('create-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const fd = new FormData(form);
+        const errEl = document.getElementById('create-err');
+        errEl.innerHTML = '';
+
+        try {
+          await api('create', {
+            title: fd.get('title'),
+            descr: fd.get('descr'),
+            type: fd.get('type'),
+            options: String(fd.get('options') || '').split('\n'),
+            maxc: Number(fd.get('maxc')) || 2,
+            org: fd.get('org'),
+            cible: {
+              voie: fd.getAll('c_voie'),
+              niveau: fd.getAll('c_niveau'),
+              cursus: fd.getAll('c_cursus'),
+            },
+          });
+          notice = { type: 'ok', text: 'Brouillon créé avec succès.' };
+          polls = (await api('polls')).polls;
+          render();
+        } catch (err) {
+          errEl.innerHTML = `<div class="notice notice-err" role="alert">${esc(err.message)}</div>`;
+        }
+      });
+
+      main.querySelectorAll('[data-set-poll]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            const payload = JSON.parse(btn.dataset.payload);
+            await api('set', { poll: Number(btn.dataset.setPoll), ...payload });
+            notice = { type: 'ok', text: 'Statut mis à jour.' };
+            polls = (await api('polls')).polls;
+            render();
+          } catch (err) {
+            notice = { type: 'err', text: err.message };
+            render();
+          }
+        });
+      });
+
+      main.querySelectorAll('[data-del-poll]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Supprimer définitivement ce brouillon ?')) return;
+          btn.disabled = true;
+          try {
+            await api('delete', { poll: Number(btn.dataset.delPoll) });
+            notice = { type: 'ok', text: 'Brouillon supprimé.' };
+            polls = (await api('polls')).polls;
+            render();
+          } catch (err) {
+            notice = { type: 'err', text: err.message };
+            render();
+          }
+        });
+      });
+
+      main.querySelectorAll('[data-export-csv]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poll = polls.find((p) => p.id === Number(btn.dataset.exportCsv));
+          if (poll) exportPollCSV(poll, cfg.th);
+        });
+      });
+
+      main.querySelectorAll('[data-export-json]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poll = polls.find((p) => p.id === Number(btn.dataset.exportJson));
+          if (poll) exportPollJSON(poll, cfg.th);
+        });
+      });
+    }
+
+    (async () => {
+      try {
+        cfg = await loadConfig();
+        me = await getMe();
+        if (!me) {
+          redirectToLogin('/scrutin/back.html');
+          return;
+        }
+        mountNav('/scrutin/back.html', me, cfg);
+        if (me.role === 'student') {
+          main.innerHTML = `
+            <h1>Accès réservé</h1>
+            <div class="notice notice-warn">Le back-office est réservé aux membres du CVL, de la MDLE et aux administrateurs.</div>
+            <a class="btn btn-secondary" href="/">Retour au tableau de bord</a>
+          `;
+          return;
+        }
+        polls = (await api('polls')).polls;
+        render();
+      } catch (err) {
+        main.innerHTML = `
+          <h1>Erreur</h1>
+          <div class="notice notice-err" role="alert">${esc(err.message)}</div>
+          <div class="actions"><button type="button" onclick="location.reload()">Réessayer</button></div>
+        `;
+      }
+    })();
+  </script>
+</body>
+</html>
