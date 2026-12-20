@@ -36,6 +36,7 @@ const results=async p=>{
 const elig=async p=>(await sql`select voie,niveau,cursus,count(*)::int n from ag_users group by 1,2,3`).filter(r=>ok(r,p)).reduce((a,r)=>a+r.n,0);
 const shuffleBallots=async pid=>{
  await sql.transaction([
+  sql`select pg_advisory_xact_lock(${pid})`,
   sql`with old as (select poll_id,rep,voie,niveau,cursus,classe from ag_ballots where poll_id=${pid} order by random()), del as (delete from ag_ballots where poll_id=${pid}) insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) select poll_id,rep,voie,niveau,cursus,classe from old`
  ]);
 };
@@ -81,7 +82,7 @@ export default async function h(req,res){
  if(a==='polls'){
   const now=Date.now();
   const raw=await sql`select * from ag_polls order by id desc`;
-  for(const p of raw){if(p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=now){p.status='closed';await sql`update ag_polls set status='closed' where id=${p.id} and status='open'`;await shuffleBallots(p.id)}}
+  for(const p of raw){if(p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=now){p.status='closed';const cl=await sql`update ag_polls set status='closed' where id=${p.id} and status='open' returning id`;if(cl.length)await shuffleBallots(p.id)}}
   const ps=raw.filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
   const vs=new Set((await sql`select poll_id from ag_participations where user_id=${u.id}`).map(r=>r.poll_id));
   for(const p of ps){p.voted=vs.has(p.id);p.eligible=u.role!=='cvl'&&u.role!=='mdle'&&ok(u,p);
@@ -109,7 +110,7 @@ export default async function h(req,res){
  if(a==='vote'){
   if(u.role==='cvl'||u.role==='mdle')return out(403,{error:'Les comptes institutionnels CVL / MDLE ne votent pas.'});
   const[p]=await sql`select * from ag_polls where id=${+b.poll}`,r=b.rep;
-  if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){await sql`update ag_polls set status='closed' where id=${p.id}`;await shuffleBallots(p.id);return out(400,{error:'Cette consultation est clôturée.'})}
+  if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){const cl=await sql`update ag_polls set status='closed' where id=${p.id} and status='open' returning id`;if(cl.length)await shuffleBallots(p.id);return out(400,{error:'Cette consultation est clôturée.'})}
   if(!p||p.status!=='open'||!ok(u,p))return out(400,{error:'Vote indisponible pour toi.'});
   if(!Array.isArray(r)||!r.length||r.length>p.maxc||new Set(r).size!==r.length||!r.every(i=>Number.isInteger(i)&&i>=0&&i<p.options.length))return out(400,{error:'Réponse invalide.'});
   // Anonymat strict : deux requêtes séparées + rollback manuel de la participation si le bulletin échoue.
@@ -132,10 +133,10 @@ export default async function h(req,res){
   await sql`insert into ag_polls(title,descr,type,options,maxc,org,cible,closes_at,created_day) values(${b.title.trim()},${String(b.descr||'')},${t},${JSON.stringify(o)}::jsonb,${mx},${org},${JSON.stringify(cible)}::jsonb,${closesAt},${createdDay})`;
   return out(200,{ok:1})}
  if(a==='set'){
-  const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
-  if(s==='open'){const[cur]=await sql`select closes_at from ag_polls where id=${+b.poll}`;if(cur?.closes_at&&new Date(cur.closes_at).getTime()<=Date.now())return out(400,{error:'Impossible d’ouvrir : la date de clôture est déjà passée.'})}
-  await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;
-  if(s==='closed')await shuffleBallots(+b.poll);
+  const pid=+b.poll,s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
+  if(s==='open'){const[cur]=await sql`select closes_at from ag_polls where id=${pid}`;if(cur?.closes_at&&new Date(cur.closes_at).getTime()<=Date.now())return out(400,{error:'Impossible d’ouvrir : la date de clôture est déjà passée.'})}
+  if(s==='closed'){const cl=await sql`update ag_polls set status='closed',published=coalesce(${pb},published) where id=${pid} and status='open' returning id`;if(cl.length)await shuffleBallots(pid);else if(pb!==null)await sql`update ag_polls set published=${pb} where id=${pid}`;return out(200,{ok:1})}
+  await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${pid}`;
   return out(200,{ok:1})}
  if(a==='update_poll'){
   const pid=+b.poll;

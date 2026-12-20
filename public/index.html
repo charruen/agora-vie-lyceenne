@@ -221,7 +221,11 @@
         renderHome();
         if (focusPollId) {
           const el = document.getElementById('poll-' + focusPollId);
-          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            location.replace('/scrutin/?id=' + focusPollId);
+          }
         }
       } catch (err) {
         main.innerHTML = `
