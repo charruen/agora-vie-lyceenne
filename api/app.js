@@ -10,7 +10,9 @@ const init=()=>ready??=(async()=>{
  await sql`create table if not exists ag_users(id uuid primary key default gen_random_uuid(),email text unique not null,hash text not null,voie text,niveau text,cursus text,classe text,role text not null default 'student')`;
  await sql`alter table ag_users alter column voie drop not null`;
  await sql`alter table ag_users alter column niveau drop not null`;
- await sql`create table if not exists ag_polls(id serial primary key,title text not null,descr text default '',type text not null,options jsonb not null,maxc int not null default 1,org text not null,cible jsonb not null default '{}',status text not null default 'draft',published boolean not null default false)`;
+ await sql`create table if not exists ag_polls(id serial primary key,title text not null,descr text default '',type text not null,options jsonb not null,maxc int not null default 1,org text not null,cible jsonb not null default '{}',status text not null default 'draft',published boolean not null default false,closes_at text,created_day text)`;
+ await sql`alter table ag_polls add column if not exists closes_at text`;
+ await sql`alter table ag_polls add column if not exists created_day text`;
  await sql`create table if not exists ag_participations(user_id uuid not null,poll_id int not null,primary key(user_id,poll_id))`;
  await sql`create table if not exists ag_ballots(id uuid primary key default gen_random_uuid(),poll_id int not null,rep jsonb not null,voie text,niveau text,cursus text,classe text,submitted_day text)`;
  await sql`alter table ag_ballots add column if not exists submitted_day text`;
@@ -57,15 +59,35 @@ export default async function h(req,res){
  if(!u)return out(401,{error:'Connexion requise.'});
  const adm=u.role!=='student';
  if(a==='polls'){
-  const ps=(await sql`select * from ag_polls order by id desc`).filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
+  const now=Date.now();
+  const raw=await sql`select * from ag_polls order by id desc`;
+  for(const p of raw){if(p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=now){p.status='closed';await sql`update ag_polls set status='closed' where id=${p.id} and status='open'`}}
+  const ps=raw.filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
   const vs=new Set((await sql`select poll_id from ag_participations where user_id=${u.id}`).map(r=>r.poll_id));
   for(const p of ps){p.voted=vs.has(p.id);p.eligible=u.role!=='cvl'&&u.role!=='mdle'&&ok(u,p);
    if(adm||(p.status==='closed'&&p.published))p.results=await results(p);
    if(adm){p.part=(await sql`select count(*)::int n from ag_participations where poll_id=${p.id}`)[0].n;p.elig=await elig(p)}}
   return out(200,{polls:ps})}
+ if(a==='update_profile'){
+  if(u.role==='cvl'||u.role==='mdle')return out(400,{error:'Profil élève non applicable aux comptes institutionnels.'});
+  const bad=!NIV.includes(b.niveau)||!VOIE.includes(b.voie)||(CURSUS.length&&b.cursus&&!CURSUS.includes(b.cursus))||(CLASSES.length&&b.classe&&!CLASSES.includes(b.classe));
+  if(bad)return out(400,{error:'Champs de profil invalides.'});
+  await sql`update ag_users set voie=${b.voie},niveau=${b.niveau},cursus=${b.cursus||null},classe=${b.classe||null} where id=${u.id}`;
+  return out(200,{ok:1})}
+ if(a==='change_password'){
+  const[row]=await sql`select hash from ag_users where id=${u.id}`;
+  if(!row||!check(String(b.oldPassword||''),row.hash))return out(401,{error:'Ancien mot de passe incorrect.'});
+  const np=String(b.newPassword||'');
+  if(np.length<8)return out(400,{error:'Le nouveau mot de passe doit contenir au moins 8 caractères.'});
+  await sql`update ag_users set hash=${hash(np)} where id=${u.id}`;
+  return out(200,{ok:1})}
+ if(a==='delete_account'){
+  await sql`delete from ag_users where id=${u.id}`;
+  ck('');return out(200,{ok:1})}
  if(a==='vote'){
   if(u.role==='cvl'||u.role==='mdle')return out(403,{error:'Les comptes institutionnels CVL / MDLE ne votent pas.'});
   const[p]=await sql`select * from ag_polls where id=${+b.poll}`,r=b.rep;
+  if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){await sql`update ag_polls set status='closed' where id=${p.id}`;return out(400,{error:'Cette consultation est clôturée.'})}
   if(!p||p.status!=='open'||!ok(u,p))return out(400,{error:'Vote indisponible pour toi.'});
   if(!Array.isArray(r)||!r.length||r.length>p.maxc||new Set(r).size!==r.length||!r.every(i=>Number.isInteger(i)&&i>=0&&i<p.options.length))return out(400,{error:'Réponse invalide.'});
   // Anonymat : le bulletin n'a ni compte ni date ; la participation est stockée à part.
@@ -77,13 +99,15 @@ export default async function h(req,res){
   return out(200,{ok:1})}
  if(!adm)return out(403,{error:'Réservé au CVL et à la MDLE.'});
  if(a==='create'){
-  const t=['single','multiple','scale'].includes(b.type)?b.type:'single';
-  const o=t==='scale'?['1','2','3','4','5']:(b.options||[]).map(s=>String(s).trim()).filter(Boolean).slice(0,10);
+  const t=['simple','single','multiple','scale'].includes(b.type)?b.type:'single';
+  const o=t==='simple'?['Pour','Abstention','Contre']:t==='scale'?['1','2','3','4','5']:(b.options||[]).map(s=>String(s).trim()).filter(Boolean).slice(0,10);
   if(!String(b.title||'').trim()||o.length<2)return out(400,{error:'Il faut un titre et au moins 2 choix.'});
   const org=u.role==='cvl'||u.role==='mdle'?u.role:(b.org==='mdle'?'mdle':'cvl');
   const mx=t==='multiple'?Math.min(Math.max(+b.maxc||2,2),o.length):1,c=b.cible||{},cible={};
   for(const k of['voie','niveau','cursus'])cible[k]=(c[k]||[]).map(String);
-  await sql`insert into ag_polls(title,descr,type,options,maxc,org,cible) values(${b.title.trim()},${String(b.descr||'')},${t},${JSON.stringify(o)}::jsonb,${mx},${org},${JSON.stringify(cible)}::jsonb)`;
+  const closesAt=b.closes_at&&!Number.isNaN(new Date(b.closes_at).getTime())?new Date(b.closes_at).toISOString():null;
+  const createdDay=new Date().toISOString().slice(0,10);
+  await sql`insert into ag_polls(title,descr,type,options,maxc,org,cible,closes_at,created_day) values(${b.title.trim()},${String(b.descr||'')},${t},${JSON.stringify(o)}::jsonb,${mx},${org},${JSON.stringify(cible)}::jsonb,${closesAt},${createdDay})`;
   return out(200,{ok:1})}
  if(a==='set'){
   const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;

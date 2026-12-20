@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Mon profil — Agora</title>
+  <link rel="stylesheet" href="/scrutin/style.css">
+</head>
+<body>
+  <header class="topnav" id="topnav"></header>
+  <main class="container" id="main">
+    <p class="muted">Chargement du profil…</p>
+  </main>
+
+  <script type="module">
+    import {
+      api,
+      loadConfig,
+      getMe,
+      redirectToLogin,
+      mountNav,
+      logout,
+      ROLE_LABELS,
+      esc,
+    } from '/config.js';
+
+    const main = document.getElementById('main');
+
+    function fillSelect(items, selected, allowEmpty = false) {
+      return (
+        (allowEmpty ? `<option value=""${!selected ? ' selected' : ''}>— Aucun —</option>` : '') +
+        items
+          .map((x) => `<option value="${esc(x)}"${x === selected ? ' selected' : ''}>${esc(x)}</option>`)
+          .join('')
+      );
+    }
+
+    (async () => {
+      try {
+        const cfg = await loadConfig();
+        const me = await getMe();
+        if (!me) {
+          redirectToLogin('/profil.html');
+          return;
+        }
+        mountNav('/profil.html', me, cfg);
+        const isInst = me.role === 'cvl' || me.role === 'mdle';
+
+        main.innerHTML = `
+          <div class="header-card">
+            <div class="header-card-info">
+              <h1>Mon profil</h1>
+              <p>${esc(me.email)} · ${esc(ROLE_LABELS[me.role] || me.role)}</p>
+            </div>
+            <div class="actions">
+              <a class="btn btn-secondary btn-sm" href="/">Retour à l'accueil</a>
+              <button type="button" class="btn-secondary btn-sm" id="btn-logout-top">Se déconnecter</button>
+            </div>
+          </div>
+
+          <div class="grid">
+            ${
+              isInst
+                ? `
+                  <section class="card">
+                    <h2>Compte institutionnel</h2>
+                    <p class="muted">Ton compte (${esc(ROLE_LABELS[me.role])}) est un compte de gestion. Il ne possède pas de profil élève et ne participe pas aux votes.</p>
+                  </section>
+                `
+                : `
+                  <section class="card">
+                    <h2>Profil scolaire</h2>
+                    <p class="muted small">Ces informations servent uniquement aux statistiques agrégées (masquées sous ${cfg.th} réponses).</p>
+                    <div id="profile-msg"></div>
+                    <form id="profile-form">
+                      <label class="field">
+                        Voie
+                        <select name="voie" required>${fillSelect(cfg.voie, me.voie)}</select>
+                      </label>
+                      <label class="field">
+                        Niveau
+                        <select name="niveau" required>${fillSelect(cfg.niveau, me.niveau)}</select>
+                      </label>
+                      ${
+                        cfg.cursus.length
+                          ? `<label class="field">Cursus<select name="cursus">${fillSelect(cfg.cursus, me.cursus, true)}</select></label>`
+                          : ''
+                      }
+                      ${
+                        cfg.classes.length
+                          ? `<label class="field">Classe<select name="classe">${fillSelect(cfg.classes, me.classe, true)}</select></label>`
+                          : ''
+                      }
+                      <button type="submit" class="btn-full">Enregistrer mon profil</button>
+                    </form>
+                  </section>
+                `
+            }
+
+            <section class="card">
+              <h2>Modifier le mot de passe</h2>
+              <div id="pwd-msg"></div>
+              <form id="pwd-form">
+                <label class="field">
+                  Ancien mot de passe
+                  <input name="oldPassword" type="password" required autocomplete="current-password">
+                </label>
+                <label class="field">
+                  Nouveau mot de passe (8 caractères min.)
+                  <input name="newPassword" type="password" required minlength="8" autocomplete="new-password">
+                </label>
+                <button type="submit" class="btn-full">Mettre à jour le mot de passe</button>
+              </form>
+            </section>
+          </div>
+
+          <section class="card" style="margin-top:1rem;border-color:#fecaca;">
+            <h2 style="color:var(--danger);">Supprimer mon compte</h2>
+            <p class="muted small">
+              Cette action supprime définitivement ton compte et ton e-mail. Les bulletins anonymes déjà déposés ne contiennent aucune identité et restent intacts.
+            </p>
+            <div id="del-msg"></div>
+            <button type="button" class="btn-danger btn-sm" id="btn-delete-account">Supprimer définitivement mon compte</button>
+          </section>
+        `;
+
+        document.getElementById('btn-logout-top').addEventListener('click', () => logout());
+
+        const pf = document.getElementById('profile-form');
+        if (pf) {
+          pf.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const msg = document.getElementById('profile-msg');
+            msg.innerHTML = '';
+            try {
+              await api('update_profile', Object.fromEntries(new FormData(pf)));
+              msg.innerHTML = '<div class="notice notice-ok">Profil mis à jour avec succès.</div>';
+            } catch (err) {
+              msg.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+            }
+          });
+        }
+
+        document.getElementById('pwd-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const msg = document.getElementById('pwd-msg');
+          msg.innerHTML = '';
+          try {
+            await api('change_password', Object.fromEntries(new FormData(e.target)));
+            msg.innerHTML = '<div class="notice notice-ok">Mot de passe modifié.</div>';
+            e.target.reset();
+          } catch (err) {
+            msg.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+          }
+        });
+
+        document.getElementById('btn-delete-account').addEventListener('click', async () => {
+          if (!confirm('Confirmer la suppression définitive de ton compte ? Les bulletins anonymes resteront intacts.')) return;
+          const msg = document.getElementById('del-msg');
+          try {
+            await api('delete_account', {});
+            location.replace('/login.html');
+          } catch (err) {
+            msg.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+          }
+        });
+      } catch (err) {
+        main.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

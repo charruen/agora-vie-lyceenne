@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Consultations — Agora</title>
+  <title>Rapports des consultations — Agora</title>
   <link rel="stylesheet" href="/scrutin/style.css">
 </head>
 <body>
   <header class="topnav" id="topnav"></header>
   <main class="container" id="main">
-    <p class="muted">Chargement des consultations…</p>
+    <p class="muted">Chargement des rapports…</p>
   </main>
+  <div class="print-footer" id="print-footer"></div>
 
   <script type="module">
     import {
@@ -20,6 +21,13 @@
       redirectToLogin,
       mountNav,
       statusBadge,
+      formatPollNum,
+      formatDateFR,
+      closesBadge,
+      optionColor,
+      copyLink,
+      openQrModal,
+      PROMOTION_LABEL,
       ORG_LABELS,
       TYPE_LABELS,
       esc,
@@ -27,38 +35,60 @@
     import { exportPollCSV, exportPollJSON } from './export.js';
 
     const main = document.getElementById('main');
+    const printFooter = document.getElementById('print-footer');
     let cfg, me, polls = [];
-    let activeFilter = 'all';
-    const dimSelection = new Map(); // pollId -> 'all' | 'voie' | 'niveau' | 'cursus' | 'classe'
-    let feedback = null;
+    let searchTerm = '';
+    let filterMode = 'all'; // 'all' | 'open' | 'closed' | 'voted'
+    let activeDim = 'voie';
 
-    function renderBars(options, counts, total) {
-      return options
+    function buildDonutSVG(options, counts, total) {
+      const size = 220;
+      const stroke = 34;
+      const r = (size - stroke) / 2;
+      const cx = size / 2;
+      const cy = size / 2;
+      const circ = 2 * Math.PI * r;
+
+      if (!total) {
+        return `
+          <svg viewBox="0 0 ${size} ${size}" width="220" height="220" role="img" aria-label="Aucune donnée">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="${stroke}" />
+            <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="#64748b" font-size="14" font-weight="600">Masqué</text>
+          </svg>
+        `;
+      }
+
+      const sumCounts = counts.reduce((a, b) => a + b, 0) || total;
+      let offset = 0;
+      const arcs = options
         .map((opt, i) => {
           const val = counts[i] || 0;
-          const pct = total ? Math.round((100 * val) / total) : 0;
-          return `
-            <div class="bar-row">
-              <div class="bar-label">
-                <span>${esc(opt)}</span>
-                <span><strong>${val}</strong> (${pct} %)</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill" style="transform:scaleX(${total ? val / total : 0});"></div>
-              </div>
-            </div>
-          `;
+          if (val <= 0) return '';
+          const len = (val / sumCounts) * circ;
+          const color = optionColor(opt, i);
+          const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" />`;
+          offset += len;
+          return seg;
         })
         .join('');
-    }
-
-    function renderBreakdownTable(poll, dim, label) {
-      const groupObj = poll.results?.by?.[dim] || {};
-      const keys = Object.keys(groupObj);
-      if (!keys.length) return `<p class="muted small">Aucune donnée disponible pour « ${esc(label)} ».</p>`;
 
       return `
-        <h4>${esc(label)}</h4>
+        <svg viewBox="0 0 ${size} ${size}" width="220" height="220" role="img" aria-label="Répartition des réponses">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#f1f5f9" stroke-width="${stroke}" />
+          ${arcs}
+          <text x="${cx}" y="${cy - 8}" text-anchor="middle" fill="#0f172a" font-size="28" font-weight="700">${total}</text>
+          <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="#64748b" font-size="12" font-weight="600">votant${total > 1 ? 's' : ''}</text>
+        </svg>
+      `;
+    }
+
+    function renderBreakdownTable(poll, dim) {
+      const groupObj = poll.results?.by?.[dim] || {};
+      const keys = Object.keys(groupObj);
+      if (!keys.length) {
+        return `<p class="muted small">Aucune donnée disponible pour cette ventilation.</p>`;
+      }
+      return `
         <div class="table-wrap">
           <table>
             <thead>
@@ -86,193 +116,206 @@
       `;
     }
 
-    function renderResults(poll) {
+    function renderDetail(poll) {
+      const url = `${location.origin}/scrutin/?id=${poll.id}`;
+      printFooter.textContent = `Source de cette page : ${url}`;
+      const num = formatPollNum(poll.id);
       const r = poll.results;
-      if (!r) return '';
-      const partInfo =
-        poll.part != null
-          ? `<p class="muted small">${poll.part} participant${poll.part > 1 ? 's' : ''} sur ${poll.elig} élève${poll.elig > 1 ? 's' : ''} concerné${poll.elig > 1 ? 's' : ''}.</p>`
-          : '';
-
-      if (!r.total) {
-        return `${partInfo}<div class="notice notice-warn">Pas encore assez de réponses (seuil minimum : ${cfg.th}) pour afficher les résultats.</div>`;
-      }
-
-      const sel = dimSelection.get(poll.id) || 'all';
-      const dims = [
-        ['all', 'Vue globale'],
-        ['voie', 'Par voie'],
-        ['niveau', 'Par niveau'],
-        ['cursus', 'Par cursus'],
-        ['classe', 'Par classe'],
-      ];
-
-      let breakdownHtml = '';
-      if (sel === 'all') {
-        breakdownHtml = renderBars(poll.options, r.total.c, r.total.n) +
-          `<p class="muted small">${r.total.n} votant${r.total.n > 1 ? 's' : ''} comptabilisé${r.total.n > 1 ? 's' : ''}.</p>`;
-      } else {
-        const label = dims.find((d) => d[0] === sel)?.[1] || sel;
-        breakdownHtml = renderBreakdownTable(poll, sel, label);
-      }
-
-      return `
-        <hr class="divider">
-        ${partInfo}
-        <div class="segmented" role="group" aria-label="Ventilation des résultats">
-          ${dims
-            .map(
-              ([k, lbl]) =>
-                `<button type="button" class="seg-btn" data-dim-poll="${poll.id}" data-dim="${k}" aria-pressed="${sel === k}">${esc(lbl)}</button>`
-            )
-            .join('')}
-        </div>
-        ${breakdownHtml}
-        <div class="actions">
-          <button type="button" class="btn-secondary btn-sm" data-export-csv="${poll.id}">Exporter CSV</button>
-          <button type="button" class="btn-secondary btn-sm" data-export-json="${poll.id}">Exporter JSON</button>
-        </div>
-      `;
-    }
-
-    function renderVoteForm(poll) {
-      if (poll.voted) {
-        return `<div class="notice notice-ok" style="margin-top:0.75rem;margin-bottom:0;">Tu as déjà participé à cette consultation. Merci pour ton vote anonyme.</div>`;
-      }
-      if (poll.status !== 'open') return '';
-      if (!poll.eligible) {
-        return `<div class="notice notice-info" style="margin-top:0.75rem;margin-bottom:0;">Tu n'es pas dans le public ciblé par cette consultation.</div>`;
-      }
-
-      const inputType = poll.maxc > 1 ? 'checkbox' : 'radio';
-      return `
-        <form class="vote-form" data-poll="${poll.id}" style="margin-top:0.75rem;">
-          ${poll.maxc > 1 ? `<p class="muted small">Choisis jusqu'à ${poll.maxc} réponses.</p>` : ''}
-          ${poll.options
-            .map(
-              (opt, idx) => `
-              <label class="option">
-                <input type="${inputType}" name="rep-${poll.id}" value="${idx}" ${inputType === 'radio' ? 'required' : ''}>
-                <span>${esc(opt)}</span>
-              </label>
-            `
-            )
-            .join('')}
-          <div class="vote-err"></div>
-          <div class="actions">
-            <button type="submit">Envoyer mon vote anonyme</button>
-          </div>
-        </form>
-      `;
-    }
-
-    function render() {
-      const filtered = polls.filter((p) => {
-        if (activeFilter === 'open') return p.status === 'open';
-        if (activeFilter === 'closed') return p.status === 'closed';
-        if (activeFilter === 'draft') return p.status === 'draft';
-        return true;
-      });
-
-      const isStaff = me.role !== 'student';
+      const dateStr = formatDateFR(poll.created_day || poll.closes_at);
+      const total = r?.total?.n || 0;
+      const counts = r?.total?.c || poll.options.map(() => 0);
+      const sumExp = counts.reduce((a, b) => a + b, 0);
 
       main.innerHTML = `
-        <div class="page-header">
-          <div>
-            <h1>Consultations</h1>
-            <p class="muted" style="margin:0;">Vote anonyme et résultats agrégés ventilés (seuil de ${cfg.th} réponses).</p>
+        <div class="header-card no-print">
+          <div class="header-card-info">
+            <h1>Rapports des consultations</h1>
+            <p>${esc(cfg.school)} · Consultation strictement anonyme</p>
           </div>
-          ${isStaff ? '<a class="btn btn-secondary" href="/scrutin/back.html">Gérer (Back-office)</a>' : ''}
+          <a class="btn btn-secondary btn-sm" href="/">Retour au vote</a>
         </div>
 
-        ${feedback ? `<div class="notice notice-${feedback.type}" role="status">${esc(feedback.text)}</div>` : ''}
+        <div class="header-card no-print">
+          <div class="header-card-info">
+            <h2>${num} — ${esc(poll.title)}</h2>
+            <p>${esc(ORG_LABELS[poll.org] || poll.org)} · ${esc(TYPE_LABELS[poll.type] || poll.type)}</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn-secondary btn-sm" id="btn-copy">Copier le lien</button>
+            <button type="button" class="btn-secondary btn-sm" id="btn-qr">Afficher le QR code</button>
+            <a class="btn btn-secondary btn-sm" href="/scrutin/">Retour à la liste</a>
+          </div>
+        </div>
 
-        <div class="segmented" role="group" aria-label="Filtrer par statut">
-          <button type="button" class="seg-btn" data-filter="all" aria-pressed="${activeFilter === 'all'}">Toutes (${polls.length})</button>
-          <button type="button" class="seg-btn" data-filter="open" aria-pressed="${activeFilter === 'open'}">Ouvertes</button>
-          <button type="button" class="seg-btn" data-filter="closed" aria-pressed="${activeFilter === 'closed'}">Clôturées</button>
-          ${isStaff ? `<button type="button" class="seg-btn" data-filter="draft" aria-pressed="${activeFilter === 'draft'}">Brouillons</button>` : ''}
+        <article class="report-sheet">
+          <h2 class="report-title-center">Analyse de la consultation n°${String(poll.id).padStart(4, '0')}</h2>
+          <div class="tricolore" aria-hidden="true"></div>
+          <div class="report-meta-center">
+            <p class="report-promo">${PROMOTION_LABEL}</p>
+            <p class="report-date">${esc(dateStr)}</p>
+            <p class="report-question">${esc(poll.title)}</p>
+            ${poll.descr ? `<p class="muted small" style="margin-top:0.35rem;">${esc(poll.descr)}</p>` : ''}
+          </div>
+
+          ${
+            !r
+              ? `<div class="notice notice-info">Les résultats de cette consultation ne sont pas encore publiés aux élèves.</div>`
+              : !r.total
+              ? `<div class="notice notice-warn">Pas encore assez de réponses (seuil minimum : ${cfg.th} votants) pour afficher les résultats.</div>`
+              : `
+                <div class="report-grid">
+                  <div class="donut-wrap">
+                    ${buildDonutSVG(poll.options, counts, total)}
+                  </div>
+                  <div class="synth-box">
+                    <h3 style="margin-bottom:0.75rem;">Synthèse du vote</h3>
+                    <div class="synth-row">
+                      <span>Nombre de votants</span>
+                      <strong>${total}</strong>
+                    </div>
+                    <div class="synth-row">
+                      <span>Suffrages exprimés</span>
+                      <strong>${sumExp}</strong>
+                    </div>
+                    ${poll.options
+                      .map((opt, i) => {
+                        const v = counts[i] || 0;
+                        const pct = total ? Math.round((100 * v) / total) : 0;
+                        const col = optionColor(opt, i);
+                        return `
+                          <div class="synth-row">
+                            <span class="synth-label">
+                              <span class="dot" style="background:${col};"></span>
+                              <span>${esc(opt)}</span>
+                            </span>
+                            <span><strong>${v}</strong> (${pct} %)</span>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                    <div class="actions" style="margin-top:1rem;">
+                      <button type="button" class="btn-sm" id="btn-pdf">Exporter en PDF</button>
+                      <button type="button" class="btn-secondary btn-sm" id="btn-csv">CSV</button>
+                      <button type="button" class="btn-secondary btn-sm" id="btn-json">JSON</button>
+                    </div>
+                  </div>
+                </div>
+
+                <hr class="divider">
+                <h4>Ventilation par groupe (seuil de confidentialité : ${cfg.th} réponses)</h4>
+                <div class="segmented no-print" style="margin-bottom:0.75rem;">
+                  ${[
+                    ['voie', 'Voie'],
+                    ['niveau', 'Niveau'],
+                    ['cursus', 'Cursus'],
+                    ['classe', 'Classe'],
+                  ]
+                    .map(
+                      ([k, lbl]) =>
+                        `<button type="button" class="seg-btn" data-dim="${k}" aria-pressed="${activeDim === k}">${lbl}</button>`
+                    )
+                    .join('')}
+                </div>
+                ${renderBreakdownTable(poll, activeDim)}
+              `
+          }
+        </article>
+      `;
+
+      document.getElementById('btn-copy')?.addEventListener('click', (e) => copyLink(url, e.currentTarget));
+      document.getElementById('btn-qr')?.addEventListener('click', () => openQrModal(url, `${num} — ${poll.title}`));
+      document.getElementById('btn-pdf')?.addEventListener('click', () => window.print());
+      document.getElementById('btn-csv')?.addEventListener('click', () => exportPollCSV(poll, cfg.th));
+      document.getElementById('btn-json')?.addEventListener('click', () => exportPollJSON(poll, cfg.th));
+
+      main.querySelectorAll('[data-dim]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeDim = btn.dataset.dim;
+          renderDetail(poll);
+        });
+      });
+    }
+
+    function renderList() {
+      printFooter.textContent = '';
+      const q = searchTerm.trim().toLowerCase();
+      const filtered = polls.filter((p) => {
+        if (filterMode === 'open' && p.status !== 'open') return false;
+        if (filterMode === 'closed' && p.status !== 'closed') return false;
+        if (filterMode === 'voted' && !p.voted) return false;
+        if (!q) return true;
+        const num = formatPollNum(p.id).toLowerCase();
+        const dt = formatDateFR(p.created_day || p.closes_at).toLowerCase();
+        return num.includes(q) || String(p.title || '').toLowerCase().includes(q) || dt.includes(q);
+      });
+
+      main.innerHTML = `
+        <div class="header-card">
+          <div class="header-card-info">
+            <h1>Rapports des consultations</h1>
+            <p>${esc(cfg.school)} · Résultats agrégés et anonymes</p>
+          </div>
+          <a class="btn btn-secondary btn-sm" href="/">Retour au vote</a>
+        </div>
+
+        <nav class="tab-bar" aria-label="Navigation principale">
+          <a class="tab-btn" href="/">Consultations ouvertes</a>
+          <a class="tab-btn active" href="/scrutin/">Rapports</a>
+        </nav>
+
+        <div class="search-row">
+          <input type="search" id="search-input" value="${esc(searchTerm)}" placeholder="Rechercher par numéro, titre ou date...">
+          <div class="segmented" role="group" aria-label="Filtrer">
+            <button type="button" class="seg-btn" data-filter="all" aria-pressed="${filterMode === 'all'}">Toutes</button>
+            <button type="button" class="seg-btn" data-filter="open" aria-pressed="${filterMode === 'open'}">Ouvertes</button>
+            <button type="button" class="seg-btn" data-filter="closed" aria-pressed="${filterMode === 'closed'}">Clôturées</button>
+            <button type="button" class="seg-btn" data-filter="voted" aria-pressed="${filterMode === 'voted'}">Mes votes</button>
+          </div>
         </div>
 
         ${
           filtered.length
             ? filtered
-                .map(
-                  (p) => `
-                  <article class="card card-accent" id="poll-${p.id}">
-                    <div class="badges">
-                      <span class="badge">${esc(ORG_LABELS[p.org] || p.org)}</span>
-                      ${statusBadge(p.status)}
-                      <span class="badge">${esc(TYPE_LABELS[p.type] || p.type)}</span>
-                      ${p.status === 'closed' && p.published ? '<span class="badge badge-pub">Résultats publiés</span>' : ''}
-                    </div>
-                    <h2>${esc(p.title)}</h2>
-                    ${p.descr ? `<p class="muted">${esc(p.descr)}</p>` : ''}
-                    ${renderVoteForm(p)}
-                    ${p.results ? renderResults(p) : ''}
-                  </article>
-                `
-                )
+                .map((p) => {
+                  const votants = p.results?.total?.n ?? p.part ?? null;
+                  const dt = formatDateFR(p.created_day || p.closes_at);
+                  return `
+                    <a class="report-row-card" href="/scrutin/?id=${p.id}">
+                      <div>
+                        <div style="font-weight:700;font-size:1.05rem;color:var(--text);margin-bottom:0.25rem;">${esc(p.title)}</div>
+                        <div class="muted small">
+                          ${esc(ORG_LABELS[p.org] || p.org)} · ${esc(TYPE_LABELS[p.type] || p.type)} · ${esc(dt)}
+                          ${votants != null ? ` · ${votants} votant${votants > 1 ? 's' : ''}` : ''}
+                        </div>
+                        <div class="badges" style="margin-top:0.45rem;margin-bottom:0;">
+                          ${statusBadge(p.status)}
+                          ${closesBadge(p)}
+                          ${p.voted ? '<span class="badge badge-open">Voté</span>' : ''}
+                          ${p.status === 'closed' && p.published ? '<span class="badge badge-pub">Publié</span>' : ''}
+                        </div>
+                      </div>
+                      <span class="badge badge-num">${formatPollNum(p.id)}</span>
+                    </a>
+                  `;
+                })
                 .join('')
-            : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation ne correspond à ce filtre.</p></div>`
+            : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation trouvée.</p></div>`
         }
       `;
 
+      const si = document.getElementById('search-input');
+      si.addEventListener('input', (e) => {
+        searchTerm = e.target.value;
+        renderList();
+        const next = document.getElementById('search-input');
+        next.focus();
+        next.setSelectionRange(searchTerm.length, searchTerm.length);
+      });
+
       main.querySelectorAll('[data-filter]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          activeFilter = btn.dataset.filter;
-          render();
-        });
-      });
-
-      main.querySelectorAll('[data-dim-poll]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          dimSelection.set(Number(btn.dataset.dimPoll), btn.dataset.dim);
-          render();
-        });
-      });
-
-      main.querySelectorAll('[data-export-csv]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const poll = polls.find((p) => p.id === Number(btn.dataset.exportCsv));
-          if (poll) exportPollCSV(poll, cfg.th);
-        });
-      });
-
-      main.querySelectorAll('[data-export-json]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const poll = polls.find((p) => p.id === Number(btn.dataset.exportJson));
-          if (poll) exportPollJSON(poll, cfg.th);
-        });
-      });
-
-      main.querySelectorAll('.vote-form').forEach((form) => {
-        form.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const pollId = Number(form.dataset.poll);
-          const checked = [...form.querySelectorAll('input:checked')].map((i) => Number(i.value));
-          const errEl = form.querySelector('.vote-err');
-          errEl.innerHTML = '';
-
-          if (!checked.length) {
-            errEl.innerHTML = `<div class="notice notice-warn">Sélectionne au moins une réponse avant de voter.</div>`;
-            return;
-          }
-
-          const btn = form.querySelector('button[type="submit"]');
-          btn.disabled = true;
-          btn.textContent = 'Envoi…';
-          try {
-            await api('vote', { poll: pollId, rep: checked });
-            feedback = { type: 'ok', text: 'Ton vote anonyme a bien été enregistré.' };
-            const data = await api('polls');
-            polls = data.polls;
-            render();
-          } catch (err) {
-            errEl.innerHTML = `<div class="notice notice-err" role="alert">${esc(err.message)}</div>`;
-            btn.disabled = false;
-            btn.textContent = 'Envoyer mon vote anonyme';
-          }
+          filterMode = btn.dataset.filter;
+          renderList();
         });
       });
     }
@@ -282,23 +325,23 @@
         cfg = await loadConfig();
         me = await getMe();
         if (!me) {
-          redirectToLogin('/scrutin/');
+          redirectToLogin(location.pathname + location.search);
           return;
         }
         mountNav('/scrutin/', me, cfg);
-        const data = await api('polls');
-        polls = data.polls;
-        render();
-        if (location.hash) {
-          const target = document.querySelector(location.hash);
-          if (target) target.scrollIntoView({ block: 'start' });
+        polls = (await api('polls')).polls;
+
+        const idParam = Number(new URLSearchParams(location.search).get('id'));
+        if (idParam) {
+          const found = polls.find((p) => p.id === idParam);
+          if (found) {
+            renderDetail(found);
+            return;
+          }
         }
+        renderList();
       } catch (err) {
-        main.innerHTML = `
-          <h1>Erreur</h1>
-          <div class="notice notice-err" role="alert">${esc(err.message)}</div>
-          <div class="actions"><button type="button" onclick="location.reload()">Réessayer</button></div>
-        `;
+        main.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
       }
     })();
   </script>

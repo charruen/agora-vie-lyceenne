@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Tableau de bord — Agora</title>
+  <title>Accueil — Agora</title>
   <link rel="stylesheet" href="/scrutin/style.css">
 </head>
 <body>
   <header class="topnav" id="topnav"></header>
   <main class="container" id="main">
-    <p class="muted">Chargement du tableau de bord…</p>
+    <p class="muted">Chargement…</p>
   </main>
 
   <script type="module">
@@ -19,37 +19,71 @@
       getMe,
       redirectToLogin,
       mountNav,
-      statusBadge,
+      logout,
+      formatPollNum,
+      closesBadge,
       ORG_LABELS,
       ROLE_LABELS,
+      TYPE_LABELS,
       esc,
     } from '/config.js';
 
     const main = document.getElementById('main');
 
-    function renderPollPreview(p) {
-      const votedTag = p.voted ? '<span class="badge badge-ok badge-open">Déjà voté</span>' : '';
-      const pubTag = p.status === 'closed' && p.published ? '<span class="badge badge-pub">Résultats publiés</span>' : '';
-      const target = `/scrutin/#poll-${p.id}`;
-      const cta =
-        p.status === 'open' && !p.voted && p.eligible
-          ? `<a class="btn btn-sm" href="${target}">Voter anonymement</a>`
-          : p.results
-          ? `<a class="btn btn-secondary btn-sm" href="${target}">Voir les résultats</a>`
-          : `<a class="btn btn-secondary btn-sm" href="${target}">Ouvrir</a>`;
-
-      return `
-        <article class="card card-accent">
-          <div class="badges">
-            <span class="badge">${esc(ORG_LABELS[p.org] || p.org)}</span>
-            ${statusBadge(p.status)}
-            ${pubTag}
-            ${votedTag}
+    function renderVoteControls(poll) {
+      const t = poll.type;
+      const opts = poll.options || [];
+      if (t === 'simple' || (t === 'single' && opts.length === 3 && opts[0].toLowerCase() === 'pour' && opts[2].toLowerCase() === 'contre')) {
+        return `
+          <div class="vote-grid-simple">
+            ${opts
+              .map((o, i) => {
+                const l = o.toLowerCase();
+                const cls = l.includes('contre') ? 'vote-against' : l.includes('abstention') ? 'vote-abstain' : '';
+                const color = l.includes('contre') ? '#dc2626' : l.includes('abstention') ? '#64748b' : '#1d5fd6';
+                return `
+                  <label class="vote-card ${cls}">
+                    <input type="radio" name="rep-${poll.id}" value="${i}" required>
+                    <span class="dot" style="background:${color};"></span>
+                    <span>${esc(o)}</span>
+                  </label>
+                `;
+              })
+              .join('')}
           </div>
-          <h3>${esc(p.title)}</h3>
-          ${p.descr ? `<p class="muted">${esc(p.descr)}</p>` : ''}
-          <div class="actions">${cta}</div>
-        </article>
+        `;
+      }
+      if (t === 'scale') {
+        return `
+          <div class="vote-scale">
+            ${opts
+              .map(
+                (o, i) => `
+                  <label class="scale-btn">
+                    <input type="radio" name="rep-${poll.id}" value="${i}" required>
+                    <span>${esc(o)}</span>
+                  </label>
+                `
+              )
+              .join('')}
+          </div>
+        `;
+      }
+      const inputType = poll.maxc > 1 ? 'checkbox' : 'radio';
+      return `
+        ${poll.maxc > 1 ? `<p class="muted small">Choisis jusqu'à ${poll.maxc} réponses.</p>` : ''}
+        <div class="vote-list-multi">
+          ${opts
+            .map(
+              (o, i) => `
+                <label class="vote-card-multi">
+                  <input type="${inputType}" name="rep-${poll.id}" value="${i}" ${inputType === 'radio' ? 'required' : ''}>
+                  <span>${esc(o)}</span>
+                </label>
+              `
+            )
+            .join('')}
+        </div>
       `;
     }
 
@@ -63,83 +97,135 @@
         }
         mountNav('/', me, cfg);
 
+        const isStaff = me.role !== 'student';
+        const isAdmin = me.role === 'admin';
+        const subtitle =
+          me.role === 'cvl'
+            ? 'Portail CVL'
+            : me.role === 'mdle'
+            ? 'Portail MDLE'
+            : [ROLE_LABELS[me.role] || me.role, me.voie, me.niveau, me.classe].filter(Boolean).join(' · ');
+
         const { polls } = await api('polls');
         const openPolls = polls.filter((p) => p.status === 'open');
-        const closedPolls = polls.filter((p) => p.status === 'closed');
-        const draftPolls = polls.filter((p) => p.status === 'draft');
-        const toVoteCount = openPolls.filter((p) => !p.voted && p.eligible).length;
-        const isStaff = me.role !== 'student';
 
-        main.innerHTML = `
-          <div class="page-header">
-            <div>
-              <h1>Bonjour</h1>
-              <p class="muted" style="margin:0;">
-                ${
-                  me.role === 'cvl'
-                    ? 'Portail CVL'
-                    : me.role === 'mdle'
-                    ? 'Portail MDLE'
-                    : [ROLE_LABELS[me.role] || me.role, me.voie, me.niveau, me.classe].filter(Boolean).map(esc).join(' · ')
-                }
-              </p>
+        function renderHome(notice = null) {
+          main.innerHTML = `
+            <div class="header-card">
+              <div class="header-card-info">
+                <h1>${esc(me.email)}</h1>
+                <p>${esc(subtitle)}</p>
+              </div>
+              <div class="actions">
+                ${isStaff ? '<a class="btn btn-secondary btn-sm" href="/scrutin/back.html">Back-office</a>' : ''}
+                ${isAdmin ? '<a class="btn btn-secondary btn-sm" href="/admin.html">Administration</a>' : ''}
+                <a class="btn btn-secondary btn-sm" href="/profil.html">Mon profil</a>
+                <button type="button" class="btn-secondary btn-sm" id="btn-logout-home">Se déconnecter</button>
+              </div>
             </div>
-            <div class="actions" style="margin:0;">
-              <a class="btn" href="/scrutin/">Toutes les consultations</a>
-              ${isStaff ? '<a class="btn btn-secondary" href="/scrutin/back.html">Back-office</a>' : ''}
-            </div>
-          </div>
 
-          <section class="stats-row" aria-label="Résumé">
-            <div class="stat-card">
-              <div class="stat-value">${openPolls.length}</div>
-              <div class="stat-label">Ouverte${openPolls.length > 1 ? 's' : ''}</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${toVoteCount}</div>
-              <div class="stat-label">À voter</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${closedPolls.length}</div>
-              <div class="stat-label">Clôturée${closedPolls.length > 1 ? 's' : ''}</div>
-            </div>
-            ${
-              isStaff
-                ? `<div class="stat-card"><div class="stat-value">${draftPolls.length}</div><div class="stat-label">Brouillon${draftPolls.length > 1 ? 's' : ''}</div></div>`
-                : ''
-            }
-          </section>
+            <nav class="tab-bar" aria-label="Navigation principale">
+              <a class="tab-btn active" href="/">Consultations ouvertes (${openPolls.length})</a>
+              <a class="tab-btn" href="/scrutin/">Rapports</a>
+            </nav>
 
-          <div class="notice notice-info">
-            Les bulletins sont strictement anonymes (aucun compte, aucun e-mail, uniquement la date du jour).
-            Les résultats détaillés sont masqués sous <strong>${cfg.th}</strong> répondants par groupe.
-          </div>
+            ${notice ? `<div class="notice notice-${notice.type}">${esc(notice.text)}</div>` : ''}
 
-          <section aria-labelledby="open-heading">
-            <h2 id="open-heading">Consultations ouvertes</h2>
             ${
               openPolls.length
-                ? `<div class="grid">${openPolls.map(renderPollPreview).join('')}</div>`
-                : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation ouverte pour le moment.</p></div>`
+                ? openPolls
+                    .map((p) => {
+                      const canVote = p.eligible && !p.voted;
+                      return `
+                        <article class="card">
+                          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;">
+                            <div class="badges" style="margin-bottom:0.35rem;">
+                              <span class="badge">${esc(ORG_LABELS[p.org] || p.org)}</span>
+                              <span class="badge badge-open">Ouverte</span>
+                              <span class="badge">${esc(TYPE_LABELS[p.type] || p.type)}</span>
+                              ${closesBadge(p)}
+                            </div>
+                            <span class="badge badge-num">${formatPollNum(p.id)}</span>
+                          </div>
+                          <h2>${esc(p.title)}</h2>
+                          ${p.descr ? `<p class="muted">${esc(p.descr)}</p>` : ''}
+                          ${
+                            p.voted
+                              ? '<div class="notice notice-ok" style="margin-bottom:0;">Tu as déjà participé à cette consultation. Merci pour ton vote anonyme.</div>'
+                              : !p.eligible
+                              ? `<div class="notice notice-info" style="margin-bottom:0;">${
+                                  me.role === 'cvl' || me.role === 'mdle'
+                                    ? 'Les comptes institutionnels CVL / MDLE ne votent pas.'
+                                    : 'Tu ne fais pas partie du public ciblé par cette consultation.'
+                                }</div>`
+                              : `
+                                <form class="vote-form" data-poll="${p.id}">
+                                  ${renderVoteControls(p)}
+                                  <div class="vote-err"></div>
+                                  <div class="actions">
+                                    <button type="submit">Envoyer mon vote anonyme</button>
+                                    <a class="btn btn-secondary btn-sm" href="/scrutin/?id=${p.id}">Voir la fiche</a>
+                                  </div>
+                                </form>
+                              `
+                          }
+                        </article>
+                      `;
+                    })
+                    .join('')
+                : `
+                  <div class="card" style="text-align:center;padding:2.5rem 1.25rem;">
+                    <h3>Aucune consultation ouverte</h3>
+                    <p class="muted">Reviens plus tard ou consulte les rapports déjà clôturés.</p>
+                    <a class="btn btn-secondary" href="/scrutin/">Voir les rapports</a>
+                  </div>
+                `
             }
-          </section>
+          `;
 
-          <section aria-labelledby="recent-heading" style="margin-top:1.5rem;">
-            <h2 id="recent-heading">Clôturées récemment</h2>
-            ${
-              closedPolls.length
-                ? `<div class="grid">${closedPolls.slice(0, 4).map(renderPollPreview).join('')}</div>`
-                : `<div class="card"><p class="muted" style="margin:0;">Aucune consultation clôturée pour le moment.</p></div>`
-            }
-          </section>
-        `;
+          document.getElementById('btn-logout-home').addEventListener('click', () => logout());
+
+          main.querySelectorAll('.vote-form').forEach((form) => {
+            form.addEventListener('submit', async (e) => {
+              e.preventDefault();
+              const pollId = Number(form.dataset.poll);
+              const checked = [...form.querySelectorAll('input:checked')].map((i) => Number(i.value));
+              const errEl = form.querySelector('.vote-err');
+              errEl.innerHTML = '';
+              if (!checked.length) {
+                errEl.innerHTML = '<div class="notice notice-warn">Sélectionne au moins une réponse.</div>';
+                return;
+              }
+              const btn = form.querySelector('button[type="submit"]');
+              btn.disabled = true;
+              btn.textContent = 'Envoi…';
+              try {
+                await api('vote', { poll: pollId, rep: checked });
+                const updated = await api('polls');
+                const target = openPolls.find((x) => x.id === pollId);
+                if (target) target.voted = true;
+                openPolls.length = 0;
+                openPolls.push(...updated.polls.filter((p) => p.status === 'open'));
+                renderHome({ type: 'ok', text: 'Ton vote anonyme a bien été enregistré.' });
+              } catch (err) {
+                errEl.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+                btn.disabled = false;
+                btn.textContent = 'Envoyer mon vote anonyme';
+              }
+            });
+          });
+        }
+
+        renderHome();
       } catch (err) {
         main.innerHTML = `
-          <h1>Erreur de chargement</h1>
-          <div class="notice notice-err" role="alert">${esc(err.message)}</div>
-          <div class="actions">
-            <button type="button" onclick="location.reload()">Réessayer</button>
-            <a class="btn btn-secondary" href="/login.html">Aller à la connexion</a>
+          <div class="card">
+            <h2>Erreur de chargement</h2>
+            <div class="notice notice-err">${esc(err.message)}</div>
+            <div class="actions">
+              <button type="button" onclick="location.reload()">Réessayer</button>
+              <a class="btn btn-secondary" href="/login.html">Connexion</a>
+            </div>
           </div>
         `;
       }
