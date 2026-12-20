@@ -5,7 +5,7 @@ Consultations anonymes d'élèves, administrées par le CVL et la MDLE (Maison d
 1. Dépôt GitHub avec ces fichiers → vercel.com → « Add New → Project » → Deploy.
 2. Onglet **Storage** du projet Vercel → ajouter **Neon (Postgres)** (gratuit). `DATABASE_URL` est ajoutée seule.
 3. **Settings → Environment Variables** :
-   - `SECRET` : longue phrase aléatoire · `SCHOOL_CODE` : code donné aux élèves · `ADMIN_EMAILS` : ton email
+   - `SECRET` : longue phrase aléatoire · `SCHOOL_CODE` (facultatif : sans elle, l'inscription est ouverte) : code donné aux élèves · `ADMIN_EMAILS` : ton email
    - facultatif : `CURSUS` (ex. `Cursus A,Cursus B`), `CLASSES` (liste séparée par des virgules), `THRESHOLD` (10 par défaut), `SCHOOL_NAME`
    - N'invente pas les cursus/classes : mets les vrais, confirmés par le lycée.
 4. **Deployments → Redeploy**. Ton compte (email admin) peut ensuite donner le rôle CVL ou MDLE à d'autres comptes (bloc « Rôles »).

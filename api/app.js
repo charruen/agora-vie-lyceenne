@@ -31,10 +31,10 @@ export default async function h(req,res){
  const a=req.query.a,b=req.body||{},out=(c,d)=>res.status(c).json(d);
  const ck=v=>res.setHeader('Set-Cookie',`s=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${v?604800:0}`);
  try{await init();
- if(a==='config')return out(200,{school:process.env.SCHOOL_NAME||'Lycée Jean Perrin · Marseille',niveau:NIV,voie:VOIE,cursus:CURSUS,classes:CLASSES,th:TH});
+ if(a==='config')return out(200,{school:process.env.SCHOOL_NAME||'Lycée Jean Perrin · Marseille',niveau:NIV,voie:VOIE,cursus:CURSUS,classes:CLASSES,th:TH,code:!!process.env.SCHOOL_CODE});
  if(a==='register'){
   const e=String(b.email||'').trim().toLowerCase();
-  if(!process.env.SCHOOL_CODE||b.code!==process.env.SCHOOL_CODE)return out(403,{error:'Code du lycée incorrect.'});
+  if(process.env.SCHOOL_CODE&&b.code!==process.env.SCHOOL_CODE)return out(403,{error:'Code du lycée incorrect.'});
   const bad=!/^\S+@\S+\.\S+$/.test(e)||String(b.password||'').length<8||!NIV.includes(b.niveau)||!VOIE.includes(b.voie)
    ||(CURSUS.length&&!CURSUS.includes(b.cursus))||(CLASSES.length&&!CLASSES.includes(b.classe));
   if(bad)return out(400,{error:'Champs invalides.'});

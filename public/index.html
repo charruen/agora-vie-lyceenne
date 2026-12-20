@@ -33,7 +33,7 @@ function auth(err=''){const r=mode=='register';
  ${r?`<label>Voie<select name=voie>${opts(CF.voie)}</select></label><label>Niveau<select name=niveau>${opts(CF.niveau)}</select></label>
  ${CF.cursus.length?`<label>Cursus<select name=cursus required>${opts(CF.cursus,' ')}</select></label>`:''}
  ${CF.classes.length?`<label>Classe<select name=classe required>${opts(CF.classes,' ')}</select></label>`:''}
- <label>Code du lycée<input name=code required autocomplete=off></label>
+ ${CF.code?`<label>Code du lycée<input name=code required autocomplete=off></label>`:''}
  <p class=m>Ton vote reste anonyme. Ces informations servent uniquement aux statistiques par groupe (masquées sous ${CF.th} réponses).</p>`:''}
  <p class=e>${esc(err)}</p><button>${r?'Créer mon compte':'Se connecter'}</button></form>
  <a href=# id=sw>${r?'J’ai déjà un compte':'Créer un compte'}</a></div>`;
