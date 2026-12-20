@@ -112,9 +112,26 @@ export default async function h(req,res){
  if(a==='set'){
   const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
   await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;return out(200,{ok:1})}
- if(a==='delete'){
-  const r=await sql`delete from ag_polls where id=${+b.poll} and status='draft' returning id`;
-  return r.length?out(200,{ok:1}):out(400,{error:'Seul un brouillon peut être supprimé.'})}
+ if(a==='update_poll'){
+  const pid=+b.poll;
+  const[cur]=await sql`select * from ag_polls where id=${pid}`;
+  if(!cur)return out(404,{error:'Consultation introuvable.'});
+  const title=String(b.title??cur.title).trim();
+  const descr=String(b.description??b.descr??cur.descr??'');
+  const opts=Array.isArray(b.options)?b.options.map(s=>String(s).trim()).filter(Boolean).slice(0,10):cur.options;
+  if(!title||opts.length<2)return out(400,{error:'Il faut un titre et au moins 2 choix.'});
+  const rawMax=b.max_choices??b.maxc??cur.maxc;
+  const mx=cur.type==='multiple'?Math.min(Math.max(+rawMax||2,2),opts.length):1;
+  const closesAt=b.closes_at===null||b.closes_at===''?null:(b.closes_at&&!Number.isNaN(new Date(b.closes_at).getTime())?new Date(b.closes_at).toISOString():cur.closes_at);
+  await sql`update ag_polls set title=${title},descr=${descr},options=${JSON.stringify(opts)}::jsonb,maxc=${mx},closes_at=${closesAt} where id=${pid}`;
+  return out(200,{ok:1})}
+ if(a==='delete'||a==='delete_poll'){
+  const pid=+b.poll;
+  await sql.transaction([
+   sql`delete from ag_ballots where poll_id=${pid}`,
+   sql`delete from ag_participations where poll_id=${pid}`,
+   sql`delete from ag_polls where id=${pid}`]);
+  return out(200,{ok:1})}
  if(a==='setrole'){
   if(u.role!=='admin'||!ROLES.includes(b.role))return out(403,{error:'Réservé à l’administrateur.'});
   const r=await sql`update ag_users set role=${b.role} where email=${String(b.email||'').trim().toLowerCase()} returning id`;

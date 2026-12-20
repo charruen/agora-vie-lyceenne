@@ -51,6 +51,73 @@
       `;
     }
 
+    function openEditModal(poll) {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      const localCloses = poll.closes_at ? new Date(poll.closes_at).toISOString().slice(0, 16) : '';
+      const hideOpts = poll.type === 'simple' || poll.type === 'scale';
+      backdrop.innerHTML = `
+        <div class="modal-card" style="max-width:560px;text-align:left;" role="dialog" aria-modal="true" aria-label="Modifier la consultation">
+          <h3>Modifier ${formatPollNum(poll.id)}</h3>
+          <div id="edit-err"></div>
+          <form id="edit-form">
+            <label class="field">
+              Question
+              <input name="title" required value="${esc(poll.title)}">
+            </label>
+            <label class="field">
+              Précisions (facultatif)
+              <input name="description" value="${esc(poll.descr || '')}">
+            </label>
+            ${
+              hideOpts
+                ? ''
+                : `<label class="field">Choix (un par ligne, 2 minimum)<textarea name="options" rows="4">${esc((poll.options || []).join('\n'))}</textarea></label>`
+            }
+            ${
+              poll.type === 'multiple'
+                ? `<label class="field">Nombre de réponses max<input name="max_choices" type="number" min="2" max="10" value="${Number(poll.maxc) || 2}"></label>`
+                : ''
+            }
+            <label class="field">
+              Clôture automatique (facultatif)
+              <input name="closes_at" type="datetime-local" value="${esc(localCloses)}">
+            </label>
+            <div class="actions" style="justify-content:flex-end;margin-top:1rem;">
+              <button type="button" class="btn-secondary btn-sm" id="edit-cancel">Annuler</button>
+              <button type="submit" class="btn-sm">Enregistrer</button>
+            </div>
+          </form>
+        </div>
+      `;
+      document.body.appendChild(backdrop);
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+      backdrop.querySelector('#edit-cancel').addEventListener('click', () => backdrop.remove());
+      backdrop.querySelector('#edit-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const errEl = backdrop.querySelector('#edit-err');
+        errEl.innerHTML = '';
+        try {
+          const payload = {
+            poll: poll.id,
+            title: fd.get('title'),
+            description: fd.get('description'),
+            closes_at: fd.get('closes_at') || null,
+          };
+          if (!hideOpts) payload.options = String(fd.get('options') || '').split('\n');
+          if (poll.type === 'multiple') payload.max_choices = Number(fd.get('max_choices')) || 2;
+          await api('update_poll', payload);
+          backdrop.remove();
+          notice = { type: 'ok', text: `Consultation ${formatPollNum(poll.id)} modifiée.` };
+          polls = (await api('polls')).polls;
+          render();
+        } catch (err) {
+          errEl.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;
+        }
+      });
+    }
+
     function openPreviewModal(poll) {
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
@@ -160,7 +227,6 @@
                       actionBtns = `
                         <button type="button" class="btn-sm" data-set-poll="${p.id}" data-payload='{"status":"open"}'>Ouvrir le vote</button>
                         <button type="button" class="btn-secondary btn-sm" data-prev-poll="${p.id}">Prévisualiser</button>
-                        <button type="button" class="btn-danger btn-sm" data-del-poll="${p.id}">Supprimer</button>
                       `;
                     } else if (p.status === 'open') {
                       actionBtns = `
@@ -174,6 +240,10 @@
                       }</button>
                       `;
                     }
+                    actionBtns += `
+                      <button type="button" class="btn-secondary btn-sm" data-edit-poll="${p.id}">Modifier</button>
+                      <button type="button" class="btn-danger btn-sm" data-del-poll="${p.id}">Supprimer</button>
+                    `;
 
                     const exportBtns = p.results
                       ? `
@@ -268,13 +338,22 @@
         });
       });
 
+      main.querySelectorAll('[data-edit-poll]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poll = polls.find((p) => p.id === Number(btn.dataset.editPoll));
+          if (poll) openEditModal(poll);
+        });
+      });
+
       main.querySelectorAll('[data-del-poll]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          if (!confirm('Supprimer définitivement ce brouillon ?')) return;
+          const poll = polls.find((p) => p.id === Number(btn.dataset.delPoll));
+          const label = poll ? `${formatPollNum(poll.id)} — ${poll.title}` : `#${btn.dataset.delPoll}`;
+          if (!confirm(`Supprimer définitivement la consultation « ${label} » ainsi que tous ses bulletins anonymes ?`)) return;
           btn.disabled = true;
           try {
-            await api('delete', { poll: Number(btn.dataset.delPoll) });
-            notice = { type: 'ok', text: 'Brouillon supprimé.' };
+            await api('delete_poll', { poll: Number(btn.dataset.delPoll) });
+            notice = { type: 'ok', text: 'Consultation et bulletins associés supprimés.' };
             polls = (await api('polls')).polls;
             render();
           } catch (err) {
