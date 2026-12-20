@@ -1,7 +1,7 @@
 export const APP_NAME = 'Agora — Vie lycéenne';
 export const DEFAULT_SCHOOL = 'Lycée Jean Perrin · Marseille';
 export const PROMOTION_LABEL = 'Promotion 2027';
-export const THRESHOLD = 10;
+export const THRESHOLD = 0;
 
 export const ORG_LABELS = {
   cvl: 'CVL',

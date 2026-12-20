@@ -3,7 +3,7 @@ import {scryptSync,randomBytes,timingSafeEqual,createHmac} from 'node:crypto';
 const sql=neon(process.env.DATABASE_URL);
 const list=s=>(s||'').split(',').map(x=>x.trim()).filter(Boolean);
 const NIV=['Seconde','Première','Terminale','1re année sup','2e année sup'],VOIE=['Générale','Technologique','Professionnelle','Supérieure'];
-const CURSUS=list(process.env.CURSUS),CLASSES=list(process.env.CLASSES),TH=+process.env.THRESHOLD||10;
+const CURSUS=list(process.env.CURSUS),CLASSES=list(process.env.CLASSES),TH=Number(process.env.THRESHOLD??0);
 const ROLES=['student','cvl','mdle','admin'];
 let ready;
 const init=()=>ready??=(async()=>{

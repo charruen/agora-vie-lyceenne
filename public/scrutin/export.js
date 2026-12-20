@@ -52,7 +52,7 @@ export function exportPollCSV(poll, threshold = THRESHOLD) {
 
   const res = poll.results;
   if (!res || !res.total) {
-    lines.push(['total', 'Tous', '', `Masqué (< ${threshold} réponses)`, ...poll.options.map(() => '')].map(csvCell).join(';'));
+    lines.push(['total', 'Tous', 0, 'Aucun vote', ...poll.options.map(() => '')].map(csvCell).join(';'));
   } else {
     lines.push(
       ['total', 'Tous', res.total.n, 'Visible', ...res.total.c].map(csvCell).join(';')
@@ -65,7 +65,7 @@ export function exportPollCSV(poll, threshold = THRESHOLD) {
       for (const [label, data] of Object.entries(groups)) {
         if (!data) {
           lines.push(
-            [dim, label, '', `Masqué (< ${threshold} réponses)`, ...poll.options.map(() => '')]
+            [dim, label, 0, 'Masqué', ...poll.options.map(() => '')]
               .map(csvCell)
               .join(';')
           );

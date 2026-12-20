@@ -103,7 +103,7 @@
                 .map((name) => {
                   const g = groupObj[name];
                   if (!g) {
-                    return `<tr><td>${esc(name)}</td><td colspan="${poll.options.length + 1}" class="muted">Masqué (moins de ${cfg.th} réponses)</td></tr>`;
+                    return `<tr><td>${esc(name)}</td><td colspan="${poll.options.length + 1}" class="muted">Masqué</td></tr>`;
                   }
                   return `<tr><td>${esc(name)}</td><td>${g.n}</td>${g.c
                     .map((c) => `<td>${Math.round((100 * c) / g.n)} %</td>`)
@@ -161,7 +161,7 @@
             !r
               ? `<div class="notice notice-info">Les résultats de cette consultation ne sont pas encore publiés aux élèves.</div>`
               : !r.total
-              ? `<div class="notice notice-warn">Pas encore assez de réponses (seuil minimum : ${cfg.th} votants) pour afficher les résultats.</div>`
+              ? `<div class="notice notice-warn">Aucun vote enregistré pour le moment.</div>`
               : `
                 <div class="report-grid">
                   <div class="donut-wrap">
@@ -202,7 +202,7 @@
                 </div>
 
                 <hr class="divider">
-                <h4>Ventilation par groupe (seuil de confidentialité : ${cfg.th} réponses)</h4>
+                <h4>Ventilation par groupe</h4>
                 <div class="segmented no-print" style="margin-bottom:0.75rem;">
                   ${[
                     ['voie', 'Voie'],
