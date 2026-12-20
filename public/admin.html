@@ -168,7 +168,7 @@
                             (p) => `
                             <tr>
                               <td>#${p.id}</td>
-                              <td><a href="/scrutin/#poll-${p.id}">${esc(p.title)}</a></td>
+                              <td><a href="/scrutin/?id=${p.id}">${esc(p.title)}</a></td>
                               <td>${esc(ORG_LABELS[p.org] || p.org)}</td>
                               <td>${statusBadge(p.status)}</td>
                               <td>${p.part != null ? `${p.part} / ${p.elig}` : '—'}</td>

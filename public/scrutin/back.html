@@ -221,7 +221,8 @@
             polls.length
               ? polls
                   .map((p) => {
-                    const url = `${location.origin}/scrutin/?id=${p.id}`;
+                    const sharePath = p.status === 'open' ? `/?poll=${p.id}` : `/scrutin/?id=${p.id}`;
+                    const url = `${location.origin}${sharePath}`;
                     let actionBtns = '';
                     if (p.status === 'draft') {
                       actionBtns = `
@@ -377,7 +378,10 @@
       main.querySelectorAll('[data-qr-poll]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const poll = polls.find((p) => p.id === Number(btn.dataset.qrPoll));
-          if (poll) openQrModal(`${location.origin}/scrutin/?id=${poll.id}`, `${formatPollNum(poll.id)} — ${poll.title}`);
+          if (poll) {
+            const sharePath = poll.status === 'open' ? `/?poll=${poll.id}` : `/scrutin/?id=${poll.id}`;
+            openQrModal(`${location.origin}${sharePath}`, `${formatPollNum(poll.id)} — ${poll.title}`);
+          }
         });
       });
 

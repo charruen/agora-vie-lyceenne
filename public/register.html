@@ -88,8 +88,8 @@
         showNotice(`Configuration indisponible : ${cfg._error}`, 'warn');
       }
 
-      fillSelect(document.getElementById('voie'), cfg.voie, false);
-      fillSelect(document.getElementById('niveau'), cfg.niveau, false);
+      fillSelect(document.getElementById('voie'), cfg.voie, true);
+      fillSelect(document.getElementById('niveau'), cfg.niveau, true);
 
       const extra = document.getElementById('extra-groups');
       let extraHtml = '';

@@ -129,7 +129,7 @@
               <a class="tab-btn" href="/scrutin/">Rapports</a>
             </nav>
 
-            ${notice ? `<div class="notice notice-${notice.type}">${esc(notice.text)}</div>` : ''}
+            ${notice ? `<div class="notice notice-${notice.type}" role="status" aria-live="polite">${esc(notice.text)}</div>` : ''}
 
             ${
               openPolls.length
@@ -161,7 +161,8 @@
                               : `
                                 <form class="vote-form" data-poll="${p.id}">
                                   ${renderVoteControls(p)}
-                                  <div class="vote-err"></div>
+                                  <p class="muted small" style="margin:0.4rem 0 0.6rem;">Attention : ton vote est définitif et ne pourra pas être modifié.</p>
+                                  <div class="vote-err" role="status" aria-live="polite"></div>
                                   <div class="actions">
                                     <button type="submit">Envoyer mon vote anonyme</button>
                                     <a class="btn btn-secondary btn-sm" href="/scrutin/?id=${p.id}">Voir la fiche</a>

@@ -23,7 +23,7 @@ const IS_PROD=process.env.NODE_ENV==='production'||process.env.VERCEL==='1';
 const SECRET=process.env.SECRET||(IS_PROD?null:'dev-local-secret');
 const sign=s=>{if(!SECRET)throw Error('Variable SECRET manquante en production.');return createHmac('sha256',SECRET).update(s).digest('base64url')};
 const mk=id=>{const p=id+'.'+(Date.now()+6048e5);return p+'.'+sign(p)};
-const who=async req=>{const m=/s=([^;]+)/.exec(req.headers.cookie||'');if(!m)return;const[id,exp,sig]=m[1].split('.');
+const who=async req=>{const m=/(?:^|;\s*)s=([^;]+)/.exec(req.headers.cookie||'');if(!m)return;const[id,exp,sig]=m[1].split('.');
  if(!sig||sign(id+'.'+exp)!==sig||+exp<Date.now())return;
  return(await sql`select id,email,voie,niveau,cursus,classe,role from ag_users where id=${id}`)[0]};
 const ok=(u,p)=>['voie','niveau','cursus'].every(k=>!p.cible?.[k]?.length||p.cible[k].includes(u[k]));
@@ -34,6 +34,22 @@ const results=async p=>{
  for(const k in by)for(const g in by[k])if(by[k][g].n<TH)by[k][g]=null; // petit groupe : masqué
  return{total:tot.n>=TH?tot:null,by}};
 const elig=async p=>(await sql`select voie,niveau,cursus,count(*)::int n from ag_users group by 1,2,3`).filter(r=>ok(r,p)).reduce((a,r)=>a+r.n,0);
+const parseParisDate=val=>{
+ if(!val)return null;
+ const s=String(val).trim();
+ if(!s)return null;
+ if(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)){const d=new Date(s);return Number.isNaN(d.getTime())?null:d.toISOString()}
+ // datetime-local saisi en heure de Paris (Europe/Paris)
+ const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s);
+ if(!m)return null;
+ const[,y,mo,d,h,mi]=m.map(Number);
+ const utcGuess=new Date(Date.UTC(y,mo-1,d,h,mi));
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(utcGuess);
+ const get=t=>+parts.find(p=>p.type===t).value;
+ const parisAsUtc=Date.UTC(get('year'),get('month')-1,get('day'),get('hour')===24?0:get('hour'),get('minute'));
+ const offsetMs=parisAsUtc-utcGuess.getTime();
+ return new Date(utcGuess.getTime()-offsetMs).toISOString();
+};
 export default async function h(req,res){
  const a=req.query.a,b=req.body||{},out=(c,d)=>res.status(c).json(d);
  const ck=v=>res.setHeader('Set-Cookie',`s=${v}; Path=/; HttpOnly;${IS_PROD?' Secure;':''} SameSite=Lax; Max-Age=${v?604800:0}`);
@@ -41,13 +57,12 @@ export default async function h(req,res){
  if(a==='config')return out(200,{school:process.env.SCHOOL_NAME||'Lycée Jean Perrin · Marseille',niveau:NIV,voie:VOIE,cursus:CURSUS,classes:CLASSES,th:TH,code:!!process.env.SCHOOL_CODE});
  if(a==='register'){
   const e=String(b.email||'').trim().toLowerCase();
-  const role=list((process.env.ADMIN_EMAILS||'').toLowerCase()).includes(e)?'admin':list((process.env.CVL_EMAILS||'').toLowerCase()).includes(e)?'cvl':list((process.env.MDLE_EMAILS||'').toLowerCase()).includes(e)?'mdle':'student';
-  const inst=role==='cvl'||role==='mdle';
-  if(!inst&&process.env.SCHOOL_CODE&&b.code!==process.env.SCHOOL_CODE)return out(403,{error:'Code du lycée incorrect.'});
-  const bad=!/^\S+@\S+\.\S+$/.test(e)||String(b.password||'').length<8||(!inst&&(!NIV.includes(b.niveau)||!VOIE.includes(b.voie)
-   ||(CURSUS.length&&!CURSUS.includes(b.cursus))||(CLASSES.length&&!CLASSES.includes(b.classe))));
+  const role='student';
+  if(process.env.SCHOOL_CODE&&b.code!==process.env.SCHOOL_CODE)return out(403,{error:'Code du lycée incorrect.'});
+  const bad=!/^\S+@\S+\.\S+$/.test(e)||String(b.password||'').length<8||!NIV.includes(b.niveau)||!VOIE.includes(b.voie)
+   ||(CURSUS.length&&!CURSUS.includes(b.cursus))||(CLASSES.length&&!CLASSES.includes(b.classe));
   if(bad)return out(400,{error:'Champs invalides.'});
-  try{const[u]=await sql`insert into ag_users(email,hash,voie,niveau,cursus,classe,role) values(${e},${hash(b.password)},${inst?null:b.voie},${inst?null:b.niveau},${inst?null:b.cursus||null},${inst?null:b.classe||null},${role}) returning id`;ck(mk(u.id));return out(200,{ok:1})}
+  try{const[u]=await sql`insert into ag_users(email,hash,voie,niveau,cursus,classe,role) values(${e},${hash(b.password)},${b.voie},${b.niveau},${b.cursus||null},${b.classe||null},${role}) returning id`;ck(mk(u.id));return out(200,{ok:1})}
   catch{return out(409,{error:'Cet email a déjà un compte.'})}}
  if(a==='login'){
   const[u]=await sql`select id,hash from ag_users where email=${String(b.email||'').trim().toLowerCase()}`;
@@ -65,7 +80,7 @@ export default async function h(req,res){
   const ps=raw.filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
   const vs=new Set((await sql`select poll_id from ag_participations where user_id=${u.id}`).map(r=>r.poll_id));
   for(const p of ps){p.voted=vs.has(p.id);p.eligible=u.role!=='cvl'&&u.role!=='mdle'&&ok(u,p);
-   if(adm||(p.status==='closed'&&p.published))p.results=await results(p);
+   if(u.role==='admin'||(p.status==='closed'&&(adm||p.published)))p.results=await results(p);
    if(adm){p.part=(await sql`select count(*)::int n from ag_participations where poll_id=${p.id}`)[0].n;p.elig=await elig(p)}}
   return out(200,{polls:ps})}
  if(a==='update_profile'){
@@ -82,6 +97,8 @@ export default async function h(req,res){
   await sql`update ag_users set hash=${hash(np)} where id=${u.id}`;
   return out(200,{ok:1})}
  if(a==='delete_account'){
+  const[row]=await sql`select hash from ag_users where id=${u.id}`;
+  if(!row||!check(String(b.password||''),row.hash))return out(401,{error:'Mot de passe incorrect.'});
   await sql`delete from ag_users where id=${u.id}`;
   ck('');return out(200,{ok:1})}
  if(a==='vote'){
@@ -90,12 +107,10 @@ export default async function h(req,res){
   if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){await sql`update ag_polls set status='closed' where id=${p.id}`;return out(400,{error:'Cette consultation est clôturée.'})}
   if(!p||p.status!=='open'||!ok(u,p))return out(400,{error:'Vote indisponible pour toi.'});
   if(!Array.isArray(r)||!r.length||r.length>p.maxc||new Set(r).size!==r.length||!r.every(i=>Number.isInteger(i)&&i>=0&&i<p.options.length))return out(400,{error:'Réponse invalide.'});
-  // Anonymat : le bulletin n'a ni compte ni date ; la participation est stockée à part.
-  const day=new Date().toISOString().slice(0,10);
-  try{await sql.transaction([
-   sql`insert into ag_participations(user_id,poll_id) values(${u.id},${p.id})`,
-   sql`insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe,submitted_day) values(${p.id},${JSON.stringify(r)}::jsonb,${u.voie},${u.niveau},${u.cursus},${u.classe},${day})`])}
+  // Anonymat strict : deux requêtes séparées hors transaction pour ne pas partager le même xmin PostgreSQL.
+  try{await sql`insert into ag_participations(user_id,poll_id) values(${u.id},${p.id})`}
   catch{return out(409,{error:'Tu as déjà voté sur ce sujet.'})}
+  await sql`insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) values(${p.id},${JSON.stringify(r)}::jsonb,${u.voie},${u.niveau},${u.cursus},${u.classe})`;
   return out(200,{ok:1})}
  if(!adm)return out(403,{error:'Réservé au CVL et à la MDLE.'});
  if(a==='create'){
@@ -105,12 +120,14 @@ export default async function h(req,res){
   const org=u.role==='cvl'||u.role==='mdle'?u.role:(b.org==='mdle'?'mdle':'cvl');
   const mx=t==='multiple'?Math.min(Math.max(+b.maxc||2,2),o.length):1,c=b.cible||{},cible={};
   for(const k of['voie','niveau','cursus'])cible[k]=(c[k]||[]).map(String);
-  const closesAt=b.closes_at&&!Number.isNaN(new Date(b.closes_at).getTime())?new Date(b.closes_at).toISOString():null;
+  const closesAt=parseParisDate(b.closes_at);
+  if(closesAt&&new Date(closesAt).getTime()<=Date.now())return out(400,{error:'La date de clôture doit être dans le futur.'});
   const createdDay=new Date().toISOString().slice(0,10);
   await sql`insert into ag_polls(title,descr,type,options,maxc,org,cible,closes_at,created_day) values(${b.title.trim()},${String(b.descr||'')},${t},${JSON.stringify(o)}::jsonb,${mx},${org},${JSON.stringify(cible)}::jsonb,${closesAt},${createdDay})`;
   return out(200,{ok:1})}
  if(a==='set'){
   const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
+  if(s==='open'){const[cur]=await sql`select closes_at from ag_polls where id=${+b.poll}`;if(cur?.closes_at&&new Date(cur.closes_at).getTime()<=Date.now())return out(400,{error:'Impossible d’ouvrir : la date de clôture est déjà passée.'})}
   await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;return out(200,{ok:1})}
  if(a==='update_poll'){
   const pid=+b.poll;
@@ -118,11 +135,13 @@ export default async function h(req,res){
   if(!cur)return out(404,{error:'Consultation introuvable.'});
   const title=String(b.title??cur.title).trim();
   const descr=String(b.description??b.descr??cur.descr??'');
-  const opts=Array.isArray(b.options)?b.options.map(s=>String(s).trim()).filter(Boolean).slice(0,10):cur.options;
+  const bc=(await sql`select count(*)::int n from ag_ballots where poll_id=${pid}`)[0].n;
+  const opts=bc>0?cur.options:(Array.isArray(b.options)?b.options.map(s=>String(s).trim()).filter(Boolean).slice(0,10):cur.options);
   if(!title||opts.length<2)return out(400,{error:'Il faut un titre et au moins 2 choix.'});
   const rawMax=b.max_choices??b.maxc??cur.maxc;
-  const mx=cur.type==='multiple'?Math.min(Math.max(+rawMax||2,2),opts.length):1;
-  const closesAt=b.closes_at===null||b.closes_at===''?null:(b.closes_at&&!Number.isNaN(new Date(b.closes_at).getTime())?new Date(b.closes_at).toISOString():cur.closes_at);
+  const mx=bc>0?cur.maxc:(cur.type==='multiple'?Math.min(Math.max(+rawMax||2,2),opts.length):1);
+  const closesAt=b.closes_at===null||b.closes_at===''?null:(b.closes_at?parseParisDate(b.closes_at):cur.closes_at);
+  if(closesAt&&closesAt!==cur.closes_at&&new Date(closesAt).getTime()<=Date.now())return out(400,{error:'La date de clôture doit être dans le futur.'});
   await sql`update ag_polls set title=${title},descr=${descr},options=${JSON.stringify(opts)}::jsonb,maxc=${mx},closes_at=${closesAt} where id=${pid}`;
   return out(200,{ok:1})}
  if(a==='delete'||a==='delete_poll'){

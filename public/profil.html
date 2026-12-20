@@ -119,8 +119,14 @@
             <p class="muted small">
               Cette action supprime définitivement ton compte et ton e-mail. Les bulletins anonymes déjà déposés ne contiennent aucune identité et restent intacts.
             </p>
-            <div id="del-msg"></div>
-            <button type="button" class="btn-danger btn-sm" id="btn-delete-account">Supprimer définitivement mon compte</button>
+            <div id="del-msg" role="status" aria-live="polite"></div>
+            <form id="delete-form" style="max-width:360px;">
+              <label class="field">
+                Mot de passe actuel (confirmation requise)
+                <input name="password" type="password" required autocomplete="current-password">
+              </label>
+              <button type="submit" class="btn-danger btn-sm">Supprimer définitivement mon compte</button>
+            </form>
           </section>
         `;
 
@@ -154,11 +160,14 @@
           }
         });
 
-        document.getElementById('btn-delete-account').addEventListener('click', async () => {
+        document.getElementById('delete-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
           if (!confirm('Confirmer la suppression définitive de ton compte ? Les bulletins anonymes resteront intacts.')) return;
           const msg = document.getElementById('del-msg');
+          msg.innerHTML = '';
+          const payload = Object.fromEntries(new FormData(e.target));
           try {
-            await api('delete_account', {});
+            await api('delete_account', payload);
             location.replace('/login.html');
           } catch (err) {
             msg.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`;

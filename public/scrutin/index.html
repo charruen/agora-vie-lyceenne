@@ -53,7 +53,7 @@
         return `
           <svg viewBox="0 0 ${size} ${size}" width="220" height="220" role="img" aria-label="Aucune donnée">
             <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="${stroke}" />
-            <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="#64748b" font-size="14" font-weight="600">Masqué</text>
+            <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="#64748b" font-size="13" font-weight="600">Aucun vote</text>
           </svg>
         `;
       }
@@ -117,8 +117,9 @@
     }
 
     function renderDetail(poll) {
-      const url = `${location.origin}/scrutin/?id=${poll.id}`;
-      printFooter.textContent = `Source de cette page : ${url}`;
+      const sharePath = poll.status === 'open' ? `/?poll=${poll.id}` : `/scrutin/?id=${poll.id}`;
+      const url = `${location.origin}${sharePath}`;
+      printFooter.textContent = `Source de cette page : ${location.origin}/scrutin/?id=${poll.id}`;
       const num = formatPollNum(poll.id);
       const r = poll.results;
       const dateStr = formatDateFR(poll.created_day || poll.closes_at);
@@ -160,8 +161,8 @@
           ${
             !r
               ? `<div class="notice notice-info">Les résultats de cette consultation ne sont pas encore publiés aux élèves.</div>`
-              : !r.total
-              ? `<div class="notice notice-warn">Aucun vote enregistré pour le moment.</div>`
+              : !r.total || !r.total.n
+              ? `<div class="notice notice-warn">Aucun vote pour le moment.</div>`
               : `
                 <div class="report-grid">
                   <div class="donut-wrap">

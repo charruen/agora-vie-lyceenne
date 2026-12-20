@@ -82,7 +82,7 @@ export async function api(action, body) {
         : { credentials: 'same-origin' }
     );
   } catch {
-    throw new Error('Serveur injoignable. Vérifie que `npx vercel dev` est lancé.');
+    throw new Error('Serveur momentanément indisponible, réessaie dans un instant.');
   }
 
   let data = {};
@@ -141,8 +141,14 @@ export function redirectToLogin(targetUrl) {
 
 export function safeReturnUrl(raw) {
   if (!raw || typeof raw !== 'string') return '/';
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-  return '/';
+  try {
+    const parsed = new URL(raw, location.origin);
+    if (parsed.origin !== location.origin) return '/';
+    if (raw.includes('\\')) return '/';
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return '/';
+  }
 }
 
 export async function logout() {
