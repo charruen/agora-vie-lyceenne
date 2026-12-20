@@ -1,0 +1,88 @@
+import {neon} from '@neondatabase/serverless';
+import {scryptSync,randomBytes,timingSafeEqual,createHmac} from 'node:crypto';
+const sql=neon(process.env.DATABASE_URL);
+const list=s=>(s||'').split(',').map(x=>x.trim()).filter(Boolean);
+const NIV=['Seconde','Première','Terminale','1re année sup','2e année sup'],VOIE=['Générale','Technologique','Professionnelle','Supérieure'];
+const CURSUS=list(process.env.CURSUS),CLASSES=list(process.env.CLASSES),TH=+process.env.THRESHOLD||10;
+const ROLES=['student','cvl','mdle','admin'];
+let ready;
+const init=()=>ready??=(async()=>{
+ await sql`create table if not exists ag_users(id uuid primary key default gen_random_uuid(),email text unique not null,hash text not null,voie text not null,niveau text not null,cursus text,classe text,role text not null default 'student')`;
+ await sql`create table if not exists ag_polls(id serial primary key,title text not null,descr text default '',type text not null,options jsonb not null,maxc int not null default 1,org text not null,cible jsonb not null default '{}',status text not null default 'draft',published boolean not null default false)`;
+ await sql`create table if not exists ag_participations(user_id uuid not null,poll_id int not null,primary key(user_id,poll_id))`;
+ await sql`create table if not exists ag_ballots(id uuid primary key default gen_random_uuid(),poll_id int not null,rep jsonb not null,voie text,niveau text,cursus text,classe text)`;
+})();
+const hash=p=>{const s=randomBytes(16).toString('hex');return s+':'+scryptSync(p,s,32).toString('hex')};
+const check=(p,h)=>{const[s,k]=h.split(':');return timingSafeEqual(scryptSync(p,s,32),Buffer.from(k,'hex'))};
+const sign=s=>createHmac('sha256',process.env.SECRET||'').update(s).digest('base64url');
+const mk=id=>{const p=id+'.'+(Date.now()+6048e5);return p+'.'+sign(p)};
+const who=async req=>{const m=/s=([^;]+)/.exec(req.headers.cookie||'');if(!m)return;const[id,exp,sig]=m[1].split('.');
+ if(!sig||sign(id+'.'+exp)!==sig||+exp<Date.now())return;
+ return(await sql`select id,email,voie,niveau,cursus,classe,role from ag_users where id=${id}`)[0]};
+const ok=(u,p)=>['voie','niveau','cursus'].every(k=>!p.cible?.[k]?.length||p.cible[k].includes(u[k]));
+const results=async p=>{
+ const rows=await sql`select rep,voie,niveau,cursus,classe,count(*)::int n from ag_ballots where poll_id=${p.id} group by 1,2,3,4,5`;
+ const L=p.options.length,z=()=>({n:0,c:Array(L).fill(0)}),tot=z(),by={voie:{},niveau:{},cursus:{},classe:{}};
+ for(const r of rows){const add=g=>{g.n+=r.n;for(const c of r.rep)g.c[c]+=r.n};add(tot);for(const k in by)if(r[k])add(by[k][r[k]]??=z())}
+ for(const k in by)for(const g in by[k])if(by[k][g].n<TH)by[k][g]=null; // petit groupe : masqué
+ return{total:tot.n>=TH?tot:null,by}};
+const elig=async p=>(await sql`select voie,niveau,cursus,count(*)::int n from ag_users group by 1,2,3`).filter(r=>ok(r,p)).reduce((a,r)=>a+r.n,0);
+export default async function h(req,res){
+ const a=req.query.a,b=req.body||{},out=(c,d)=>res.status(c).json(d);
+ const ck=v=>res.setHeader('Set-Cookie',`s=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${v?604800:0}`);
+ try{await init();
+ if(a==='config')return out(200,{school:process.env.SCHOOL_NAME||'Lycée Jean Perrin · Marseille',niveau:NIV,voie:VOIE,cursus:CURSUS,classes:CLASSES,th:TH});
+ if(a==='register'){
+  const e=String(b.email||'').trim().toLowerCase();
+  if(!process.env.SCHOOL_CODE||b.code!==process.env.SCHOOL_CODE)return out(403,{error:'Code du lycée incorrect.'});
+  const bad=!/^\S+@\S+\.\S+$/.test(e)||String(b.password||'').length<8||!NIV.includes(b.niveau)||!VOIE.includes(b.voie)
+   ||(CURSUS.length&&!CURSUS.includes(b.cursus))||(CLASSES.length&&!CLASSES.includes(b.classe));
+  if(bad)return out(400,{error:'Champs invalides.'});
+  const role=list((process.env.ADMIN_EMAILS||'').toLowerCase()).includes(e)?'admin':'student';
+  try{const[u]=await sql`insert into ag_users(email,hash,voie,niveau,cursus,classe,role) values(${e},${hash(b.password)},${b.voie},${b.niveau},${b.cursus||null},${b.classe||null},${role}) returning id`;ck(mk(u.id));return out(200,{ok:1})}
+  catch{return out(409,{error:'Cet email a déjà un compte.'})}}
+ if(a==='login'){
+  const[u]=await sql`select id,hash from ag_users where email=${String(b.email||'').trim().toLowerCase()}`;
+  if(!u||!check(String(b.password||''),u.hash))return out(401,{error:'Email ou mot de passe incorrect.'});
+  ck(mk(u.id));return out(200,{ok:1})}
+ if(a==='logout'){ck('');return out(200,{ok:1})}
+ const u=await who(req);
+ if(a==='me')return out(200,{user:u||null});
+ if(!u)return out(401,{error:'Connexion requise.'});
+ const adm=u.role!=='student';
+ if(a==='polls'){
+  const ps=(await sql`select * from ag_polls order by id desc`).filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
+  const vs=new Set((await sql`select poll_id from ag_participations where user_id=${u.id}`).map(r=>r.poll_id));
+  for(const p of ps){p.voted=vs.has(p.id);p.eligible=ok(u,p);
+   if(adm||(p.status==='closed'&&p.published))p.results=await results(p);
+   if(adm){p.part=(await sql`select count(*)::int n from ag_participations where poll_id=${p.id}`)[0].n;p.elig=await elig(p)}}
+  return out(200,{polls:ps})}
+ if(a==='vote'){
+  const[p]=await sql`select * from ag_polls where id=${+b.poll}`,r=b.rep;
+  if(!p||p.status!=='open'||!ok(u,p))return out(400,{error:'Vote indisponible pour toi.'});
+  if(!Array.isArray(r)||!r.length||r.length>p.maxc||new Set(r).size!==r.length||!r.every(i=>Number.isInteger(i)&&i>=0&&i<p.options.length))return out(400,{error:'Réponse invalide.'});
+  // Anonymat : le bulletin n'a ni compte ni date ; la participation est stockée à part.
+  try{await sql.transaction([
+   sql`insert into ag_participations(user_id,poll_id) values(${u.id},${p.id})`,
+   sql`insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) values(${p.id},${JSON.stringify(r)}::jsonb,${u.voie},${u.niveau},${u.cursus},${u.classe})`])}
+  catch{return out(409,{error:'Tu as déjà voté sur ce sujet.'})}
+  return out(200,{ok:1})}
+ if(!adm)return out(403,{error:'Réservé au CVL et à la MDLE.'});
+ if(a==='create'){
+  const t=['single','multiple','scale'].includes(b.type)?b.type:'single';
+  const o=t==='scale'?['1','2','3','4','5']:(b.options||[]).map(s=>String(s).trim()).filter(Boolean).slice(0,10);
+  if(!String(b.title||'').trim()||o.length<2)return out(400,{error:'Il faut un titre et au moins 2 choix.'});
+  const org=u.role==='cvl'||u.role==='mdle'?u.role:(b.org==='mdle'?'mdle':'cvl');
+  const mx=t==='multiple'?Math.min(Math.max(+b.maxc||2,2),o.length):1,c=b.cible||{},cible={};
+  for(const k of['voie','niveau','cursus'])cible[k]=(c[k]||[]).map(String);
+  await sql`insert into ag_polls(title,descr,type,options,maxc,org,cible) values(${b.title.trim()},${String(b.descr||'')},${t},${JSON.stringify(o)}::jsonb,${mx},${org},${JSON.stringify(cible)}::jsonb)`;
+  return out(200,{ok:1})}
+ if(a==='set'){
+  const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
+  await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;return out(200,{ok:1})}
+ if(a==='setrole'){
+  if(u.role!=='admin'||!ROLES.includes(b.role))return out(403,{error:'Réservé à l’administrateur.'});
+  const r=await sql`update ag_users set role=${b.role} where email=${String(b.email||'').trim().toLowerCase()} returning id`;
+  return r.length?out(200,{ok:1}):out(404,{error:'Aucun compte avec cet email.'})}
+ return out(404,{error:'Action inconnue.'})
+ }catch(e){console.error(e);return out(500,{error:'Erreur serveur.'})}}

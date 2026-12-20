@@ -1,0 +1,70 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Agora — Vie lycéenne</title>
+<style>
+:root{--bg:#eef1f6;--c:#fff;--t:#14213d;--m:#5b6478;--p:#14213d;--a:#ffc233;--b:#d9deea}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1424;--c:#17203a;--t:#eef1fa;--m:#98a2bd;--p:#ffc233;--a:#ffc233;--b:#2a3558}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header,main{max-width:640px;margin:auto;padding:14px 16px}header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:1.25rem;margin:0}h2,h3{margin:.2em 0 .5em}
+.card{background:var(--c);border:1px solid var(--b);border-radius:6px;padding:18px;margin-bottom:16px;border-left:5px solid var(--a)}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;margin:4px 0 12px;border-radius:6px;border:1px solid var(--b);background:var(--c);color:var(--t)}
+button{background:var(--p);color:var(--bg);border:0;cursor:pointer;font-weight:700}
+:root:not(.x) button{color:#fff}@media(prefers-color-scheme:dark){button{color:#14213d!important}}
+button.s{background:none;color:var(--t)!important;border:1px solid var(--b);width:auto;padding:6px 12px;margin:0}
+:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+label.o{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--b);border-radius:6px;margin:6px 0}label.o input{width:auto;margin:0}
+.bar{background:var(--b);height:20px;margin:3px 0 12px}.bar i{display:block;height:100%;background:var(--a)}
+.m{color:var(--m);font-size:.9rem}.e{color:#d33;min-height:1.4em}
+table{width:100%;border-collapse:collapse;margin:6px 0 14px}td,th{padding:5px 4px;text-align:left;font-size:.9rem;border-bottom:1px solid var(--b)}
+</style></head><body>
+<header><div><h1>Agora — Vie lycéenne</h1><span class=m id=sc></span></div><button class=s id=out hidden>Se déconnecter</button></header><main id=app></main>
+<script>
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=async(a,body)=>{const r=await fetch('/api/'+a,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur');return d};
+const opts=(a,v='')=>`<option value="${v}">${v?'—':''}</option>`.replace(/^<option value=""><\/option>$/,'')+a.map(x=>`<option>${esc(x)}</option>`).join('');
+const ORG={cvl:'CVL',mdle:'MDLE'},ST={draft:'Brouillon',open:'Ouvert',closed:'Clôturé'};
+let me,CF,mode='login';
+async function boot(){CF=await api('config');$('#sc').textContent=CF.school;me=(await api('me')).user;$('#out').hidden=!me;me?home():auth()}
+$('#out').onclick=async()=>{await api('logout',{});boot()};
+function auth(err=''){const r=mode=='register';
+ app.innerHTML=`<div class=card><h2>${r?'Créer un compte':'Connexion'}</h2><form id=f>
+ <label>Email<input name=email type=email required autocomplete=email></label>
+ <label>Mot de passe (8 caractères minimum)<input name=password type=password minlength=8 required autocomplete=${r?'new-password':'current-password'}></label>
+ ${r?`<label>Voie<select name=voie>${opts(CF.voie)}</select></label><label>Niveau<select name=niveau>${opts(CF.niveau)}</select></label>
+ ${CF.cursus.length?`<label>Cursus<select name=cursus required>${opts(CF.cursus,' ')}</select></label>`:''}
+ ${CF.classes.length?`<label>Classe<select name=classe required>${opts(CF.classes,' ')}</select></label>`:''}
+ <label>Code du lycée<input name=code required autocomplete=off></label>
+ <p class=m>Ton vote reste anonyme. Ces informations servent uniquement aux statistiques par groupe (masquées sous ${CF.th} réponses).</p>`:''}
+ <p class=e>${esc(err)}</p><button>${r?'Créer mon compte':'Se connecter'}</button></form>
+ <a href=# id=sw>${r?'J’ai déjà un compte':'Créer un compte'}</a></div>`;
+ $('#sw').onclick=e=>{e.preventDefault();mode=r?'login':'register';auth()};
+ $('#f').onsubmit=async e=>{e.preventDefault();try{await api(r?'register':'login',Object.fromEntries(new FormData(e.target)));boot()}catch(x){auth(x.message)}}}
+const bars=(o,c,n)=>o.map((x,i)=>{const p=n?Math.round(100*c[i]/n):0;return `<div>${esc(x)} : <b>${c[i]}</b> (${p} %)</div><div class=bar><i style="width:${p}%"></i></div>`}).join('');
+const brk=(p,k,nom)=>{const g=p.results.by[k],ks=Object.keys(g);if(!ks.length)return'';
+ return `<h4>${nom}</h4><table><tr><th></th>${p.options.map(o=>`<th>${esc(o)}</th>`).join('')}</tr>${ks.map(n=>{const v=g[n];
+ return `<tr><td>${esc(n)}</td>${v?v.c.map(x=>`<td>${Math.round(100*x/v.n)} %</td>`).join(''):`<td colspan=${p.options.length} class=m>moins de ${CF.th} réponses : masqué</td>`}</tr>`}).join('')}</table>`};
+const res=p=>{const r=p.results;return (p.part!=null?`<p class=m>${p.part} participants sur ${p.elig} élèves concernés</p>`:'')+
+ (r.total?bars(p.options,r.total.c,r.total.n)+`<p class=m>${r.total.n} votants</p>`+brk(p,'voie','Par voie')+brk(p,'niveau','Par niveau')+brk(p,'cursus','Par cursus')+brk(p,'classe','Par classe')
+ :`<p class=m>Pas encore assez de réponses (minimum ${CF.th}) pour afficher des résultats.</p>`)};
+const form=p=>{if(p.status!='open'||p.voted||!p.eligible)return p.voted?'<p class=m>Tu as déjà participé.</p>':'';const t=p.maxc>1?'checkbox':'radio';
+ return `<form data-id=${p.id}>${p.maxc>1?`<p class=m>${p.maxc} réponses maximum</p>`:''}${p.options.map((o,i)=>`<label class=o><input type=${t} name=c value=${i} ${t=='radio'?'required':''}>${esc(o)}</label>`).join('')}<p class=e></p><button>Voter</button></form>`};
+const adm=p=>{if(me.role=='student')return'';const b=(l,d)=>`<button class=s data-p=${p.id} data-d='${d}'>${l}</button> `;
+ return p.status=='draft'?b('Ouvrir le vote','{"status":"open"}'):p.status=='open'?b('Clôturer','{"status":"closed"}'):b(p.published?'Masquer les résultats aux élèves':'Publier les résultats aux élèves',`{"published":${!p.published}}`)};
+const card=p=>`<div class=card><span class=m>${ORG[p.org]} · ${ST[p.status]}${p.status=='closed'&&p.published?' · résultats publiés':''}</span><h3>${esc(p.title)}</h3><p class=m>${esc(p.descr)}</p>${p.results?res(p):''}${form(p)}${adm(p)}</div>`;
+const chk=(k,l)=>`<fieldset><legend class=m>Réservé à (vide = tout le monde) : ${k}</legend>${l.map(x=>`<label><input type=checkbox style="width:auto;margin:0 6px 0 0" name=c_${k} value="${esc(x)}">${esc(x)}</label> `).join('')}</fieldset>`;
+const newForm=()=>`<div class=card><h3>Nouvelle consultation (brouillon)</h3><form id=nf><input name=title placeholder="Question" required><input name=descr placeholder="Précisions (facultatif)">
+ <select name=type><option value=single>Choix unique</option><option value=multiple>Choix multiple</option><option value=scale>Échelle de 1 à 5</option></select>
+ <textarea name=options rows=4 placeholder="Un choix par ligne (inutile pour l’échelle)"></textarea><input name=maxc type=number min=2 placeholder="Nb de réponses max (choix multiple)">
+ ${me.role=='admin'?'<select name=org><option value=cvl>Au nom du CVL</option><option value=mdle>Au nom de la MDLE</option></select>':''}
+ ${chk('voie',CF.voie)}${chk('niveau',CF.niveau)}${CF.cursus.length?chk('cursus',CF.cursus):''}<p class=e id=ne></p><button>Créer le brouillon</button></form></div>`;
+const roleForm=()=>`<div class=card><h3>Rôles</h3><form id=rf><input name=email type=email placeholder="Email du compte" required><select name=role><option value=student>Élève</option><option value=cvl>CVL</option><option value=mdle>MDLE</option><option value=admin>Administrateur</option></select><p class=e id=re></p><button>Changer le rôle</button></form></div>`;
+async function home(){const{polls}=await api('polls');
+ app.innerHTML=(me.role!='student'?newForm():'')+(me.role=='admin'?roleForm():'')+(polls.map(card).join('')||'<p class=m>Aucune consultation pour le moment.</p>');
+ document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();
+  try{await api('vote',{poll:+f.dataset.id,rep:[...f.querySelectorAll('input:checked')].map(i=>+i.value)});home()}catch(x){f.querySelector('.e').textContent=x.message}});
+ document.querySelectorAll('[data-p]').forEach(b=>b.onclick=async()=>{await api('set',{poll:+b.dataset.p,...JSON.parse(b.dataset.d)});home()});
+ const nf=$('#nf');if(nf)nf.onsubmit=async e=>{e.preventDefault();const f=new FormData(nf),g=k=>f.getAll('c_'+k);
+  try{await api('create',{title:f.get('title'),descr:f.get('descr'),type:f.get('type'),options:String(f.get('options')).split('\n'),maxc:+f.get('maxc'),org:f.get('org'),cible:{voie:g('voie'),niveau:g('niveau'),cursus:g('cursus')}});home()}catch(x){$('#ne').textContent=x.message}};
+ const rf=$('#rf');if(rf)rf.onsubmit=async e=>{e.preventDefault();try{await api('setrole',Object.fromEntries(new FormData(rf)));$('#re').textContent='Rôle modifié.'}catch(x){$('#re').textContent=x.message}}}
+boot();
+</script></body></html>
