@@ -117,8 +117,7 @@
     }
 
     function renderDetail(poll) {
-      const sharePath = poll.status === 'open' ? `/?poll=${poll.id}` : `/scrutin/?id=${poll.id}`;
-      const url = `${location.origin}${sharePath}`;
+      const url = `${location.origin}/?poll=${poll.id}`;
       printFooter.textContent = `Source de cette page : ${location.origin}/scrutin/?id=${poll.id}`;
       const num = formatPollNum(poll.id);
       const r = poll.results;
@@ -160,7 +159,7 @@
 
           ${
             !r
-              ? `<div class="notice notice-info">Les résultats de cette consultation ne sont pas encore publiés aux élèves.</div>`
+              ? `<div class="notice notice-info">${poll.status === 'open' ? 'Les résultats seront visibles à la clôture de la consultation.' : 'Les résultats de cette consultation ne sont pas encore publiés aux élèves.'}</div>`
               : !r.total || !r.total.n
               ? `<div class="notice notice-warn">Aucun vote pour le moment.</div>`
               : `

@@ -14,8 +14,8 @@ const init=()=>ready??=(async()=>{
  await sql`alter table ag_polls add column if not exists closes_at text`;
  await sql`alter table ag_polls add column if not exists created_day text`;
  await sql`create table if not exists ag_participations(user_id uuid not null,poll_id int not null,primary key(user_id,poll_id))`;
- await sql`create table if not exists ag_ballots(id uuid primary key default gen_random_uuid(),poll_id int not null,rep jsonb not null,voie text,niveau text,cursus text,classe text,submitted_day text)`;
- await sql`alter table ag_ballots add column if not exists submitted_day text`;
+ await sql`create table if not exists ag_ballots(id uuid primary key default gen_random_uuid(),poll_id int not null,rep jsonb not null,voie text,niveau text,cursus text,classe text)`;
+ await sql`alter table ag_ballots drop column if exists submitted_day`;
 })();
 const hash=p=>{const s=randomBytes(16).toString('hex');return s+':'+scryptSync(p,s,32).toString('hex')};
 const check=(p,h)=>{const[s,k]=h.split(':');return timingSafeEqual(scryptSync(p,s,32),Buffer.from(k,'hex'))};
@@ -34,6 +34,11 @@ const results=async p=>{
  for(const k in by)for(const g in by[k])if(by[k][g].n<TH)by[k][g]=null; // petit groupe : masqué
  return{total:tot.n>=TH?tot:null,by}};
 const elig=async p=>(await sql`select voie,niveau,cursus,count(*)::int n from ag_users group by 1,2,3`).filter(r=>ok(r,p)).reduce((a,r)=>a+r.n,0);
+const shuffleBallots=async pid=>{
+ await sql.transaction([
+  sql`with old as (select poll_id,rep,voie,niveau,cursus,classe from ag_ballots where poll_id=${pid} order by random()), del as (delete from ag_ballots where poll_id=${pid}) insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) select poll_id,rep,voie,niveau,cursus,classe from old`
+ ]);
+};
 const parseParisDate=val=>{
  if(!val)return null;
  const s=String(val).trim();
@@ -76,7 +81,7 @@ export default async function h(req,res){
  if(a==='polls'){
   const now=Date.now();
   const raw=await sql`select * from ag_polls order by id desc`;
-  for(const p of raw){if(p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=now){p.status='closed';await sql`update ag_polls set status='closed' where id=${p.id} and status='open'`}}
+  for(const p of raw){if(p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=now){p.status='closed';await sql`update ag_polls set status='closed' where id=${p.id} and status='open'`;await shuffleBallots(p.id)}}
   const ps=raw.filter(p=>adm||(p.status!=='draft'&&ok(u,p)));
   const vs=new Set((await sql`select poll_id from ag_participations where user_id=${u.id}`).map(r=>r.poll_id));
   for(const p of ps){p.voted=vs.has(p.id);p.eligible=u.role!=='cvl'&&u.role!=='mdle'&&ok(u,p);
@@ -104,13 +109,14 @@ export default async function h(req,res){
  if(a==='vote'){
   if(u.role==='cvl'||u.role==='mdle')return out(403,{error:'Les comptes institutionnels CVL / MDLE ne votent pas.'});
   const[p]=await sql`select * from ag_polls where id=${+b.poll}`,r=b.rep;
-  if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){await sql`update ag_polls set status='closed' where id=${p.id}`;return out(400,{error:'Cette consultation est clôturée.'})}
+  if(p&&p.status==='open'&&p.closes_at&&new Date(p.closes_at).getTime()<=Date.now()){await sql`update ag_polls set status='closed' where id=${p.id}`;await shuffleBallots(p.id);return out(400,{error:'Cette consultation est clôturée.'})}
   if(!p||p.status!=='open'||!ok(u,p))return out(400,{error:'Vote indisponible pour toi.'});
   if(!Array.isArray(r)||!r.length||r.length>p.maxc||new Set(r).size!==r.length||!r.every(i=>Number.isInteger(i)&&i>=0&&i<p.options.length))return out(400,{error:'Réponse invalide.'});
-  // Anonymat strict : deux requêtes séparées hors transaction pour ne pas partager le même xmin PostgreSQL.
+  // Anonymat strict : deux requêtes séparées + rollback manuel de la participation si le bulletin échoue.
   try{await sql`insert into ag_participations(user_id,poll_id) values(${u.id},${p.id})`}
-  catch{return out(409,{error:'Tu as déjà voté sur ce sujet.'})}
-  await sql`insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) values(${p.id},${JSON.stringify(r)}::jsonb,${u.voie},${u.niveau},${u.cursus},${u.classe})`;
+  catch(err){if(err?.code==='23505'||/duplicate key/i.test(String(err?.message||'')))return out(409,{error:'Tu as déjà voté sur ce sujet.'});throw err}
+  try{await sql`insert into ag_ballots(poll_id,rep,voie,niveau,cursus,classe) values(${p.id},${JSON.stringify(r)}::jsonb,${u.voie},${u.niveau},${u.cursus},${u.classe})`}
+  catch(err){await sql`delete from ag_participations where user_id=${u.id} and poll_id=${p.id}`;throw err}
   return out(200,{ok:1})}
  if(!adm)return out(403,{error:'Réservé au CVL et à la MDLE.'});
  if(a==='create'){
@@ -128,7 +134,9 @@ export default async function h(req,res){
  if(a==='set'){
   const s=['open','closed'].includes(b.status)?b.status:null,pb=typeof b.published==='boolean'?b.published:null;
   if(s==='open'){const[cur]=await sql`select closes_at from ag_polls where id=${+b.poll}`;if(cur?.closes_at&&new Date(cur.closes_at).getTime()<=Date.now())return out(400,{error:'Impossible d’ouvrir : la date de clôture est déjà passée.'})}
-  await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;return out(200,{ok:1})}
+  await sql`update ag_polls set status=coalesce(${s},status),published=coalesce(${pb},published) where id=${+b.poll}`;
+  if(s==='closed')await shuffleBallots(+b.poll);
+  return out(200,{ok:1})}
  if(a==='update_poll'){
   const pid=+b.poll;
   const[cur]=await sql`select * from ag_polls where id=${pid}`;

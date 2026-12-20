@@ -71,7 +71,7 @@
                   <section class="card">
                     <h2>Profil scolaire</h2>
                     <p class="muted small">Ces informations servent uniquement aux statistiques agrégées (masquées sous ${cfg.th} réponses).</p>
-                    <div id="profile-msg"></div>
+                    <div id="profile-msg" role="status" aria-live="polite"></div>
                     <form id="profile-form">
                       <label class="field">
                         Voie
@@ -99,7 +99,7 @@
 
             <section class="card">
               <h2>Modifier le mot de passe</h2>
-              <div id="pwd-msg"></div>
+              <div id="pwd-msg" role="status" aria-live="polite"></div>
               <form id="pwd-form">
                 <label class="field">
                   Ancien mot de passe

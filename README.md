@@ -8,7 +8,10 @@ Consultations anonymes d'élèves, administrées par le CVL et la MDLE (Maison d
    - `SECRET` : longue phrase aléatoire · `SCHOOL_CODE` (facultatif : sans elle, l'inscription est ouverte) : code donné aux élèves · `ADMIN_EMAILS` : ton email
    - facultatif : `CURSUS` (ex. `Cursus A,Cursus B`), `CLASSES` (liste séparée par des virgules), `THRESHOLD` (10 par défaut), `SCHOOL_NAME`
    - N'invente pas les cursus/classes : mets les vrais, confirmés par le lycée.
-4. **Deployments → Redeploy**. Ton compte (email admin) peut ensuite donner le rôle CVL ou MDLE à d'autres comptes (bloc « Rôles »).
+4. **Deployments → Redeploy**.
+   - Les rôles (`cvl`, `mdle`, `admin`) s'attribuent **uniquement depuis `admin.html`**.
+   - Sur une base neuve, crée d'abord ton compte puis passe-le administrateur via SQL dans Neon :
+     `update ag_users set role='admin' where email='ton@email';`
 
 ## Comment contrôler
 1. Tests (comptes fictifs) : voir la liste dans la réponse de Claude.

@@ -25,11 +25,6 @@
           <input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="••••••••">
         </label>
 
-        <label class="check" style="margin-bottom:0.85rem;">
-          <input type="checkbox" id="is-inst">
-          <span>Compte institutionnel CVL / MDLE (profil élève non requis)</span>
-        </label>
-
         <div id="student-fields">
           <div class="row-2">
             <label class="field">
@@ -109,16 +104,6 @@
           </label>
         `;
       }
-
-      const instCheck = document.getElementById('is-inst');
-      const studentFields = document.getElementById('student-fields');
-      instCheck.addEventListener('change', () => {
-        const hide = instCheck.checked;
-        studentFields.hidden = hide;
-        studentFields.querySelectorAll('input, select').forEach((el) => {
-          el.disabled = hide;
-        });
-      });
 
       try {
         const me = await getMe();

@@ -54,12 +54,15 @@
     function openEditModal(poll) {
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
-      const localCloses = poll.closes_at ? new Date(poll.closes_at).toISOString().slice(0, 16) : '';
+      const localCloses = poll.closes_at
+        ? new Date(poll.closes_at).toLocaleString('sv-SE', { timeZone: 'Europe/Paris' }).slice(0, 16).replace(' ', 'T')
+        : '';
       const hideOpts = poll.type === 'simple' || poll.type === 'scale';
+      const locked = Number(poll.part || 0) > 0;
       backdrop.innerHTML = `
         <div class="modal-card" style="max-width:560px;text-align:left;" role="dialog" aria-modal="true" aria-label="Modifier la consultation">
           <h3>Modifier ${formatPollNum(poll.id)}</h3>
-          <div id="edit-err"></div>
+          <div id="edit-err" role="status" aria-live="polite"></div>
           <form id="edit-form">
             <label class="field">
               Question
@@ -72,13 +75,14 @@
             ${
               hideOpts
                 ? ''
-                : `<label class="field">Choix (un par ligne, 2 minimum)<textarea name="options" rows="4">${esc((poll.options || []).join('\n'))}</textarea></label>`
+                : `<label class="field">Choix (un par ligne, 2 minimum)<textarea name="options" rows="4"${locked ? ' disabled' : ''}>${esc((poll.options || []).join('\n'))}</textarea></label>`
             }
             ${
               poll.type === 'multiple'
-                ? `<label class="field">Nombre de réponses max<input name="max_choices" type="number" min="2" max="10" value="${Number(poll.maxc) || 2}"></label>`
+                ? `<label class="field">Nombre de réponses max<input name="max_choices" type="number" min="2" max="10" value="${Number(poll.maxc) || 2}"${locked ? ' disabled' : ''}></label>`
                 : ''
             }
+            ${locked ? `<p class="muted small" style="margin:-0.4rem 0 0.85rem;">Choix verrouillés après le 1er vote.</p>` : ''}
             <label class="field">
               Clôture automatique (facultatif)
               <input name="closes_at" type="datetime-local" value="${esc(localCloses)}">
@@ -103,10 +107,11 @@
             poll: poll.id,
             title: fd.get('title'),
             description: fd.get('description'),
-            closes_at: fd.get('closes_at') || null,
           };
-          if (!hideOpts) payload.options = String(fd.get('options') || '').split('\n');
-          if (poll.type === 'multiple') payload.max_choices = Number(fd.get('max_choices')) || 2;
+          const newCloses = String(fd.get('closes_at') || '');
+          if (newCloses !== localCloses) payload.closes_at = newCloses || null;
+          if (!locked && !hideOpts) payload.options = String(fd.get('options') || '').split('\n');
+          if (!locked && poll.type === 'multiple') payload.max_choices = Number(fd.get('max_choices')) || 2;
           await api('update_poll', payload);
           backdrop.remove();
           notice = { type: 'ok', text: `Consultation ${formatPollNum(poll.id)} modifiée.` };
@@ -221,8 +226,7 @@
             polls.length
               ? polls
                   .map((p) => {
-                    const sharePath = p.status === 'open' ? `/?poll=${p.id}` : `/scrutin/?id=${p.id}`;
-                    const url = `${location.origin}${sharePath}`;
+                    const url = `${location.origin}/?poll=${p.id}`;
                     let actionBtns = '';
                     if (p.status === 'draft') {
                       actionBtns = `
@@ -378,10 +382,7 @@
       main.querySelectorAll('[data-qr-poll]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const poll = polls.find((p) => p.id === Number(btn.dataset.qrPoll));
-          if (poll) {
-            const sharePath = poll.status === 'open' ? `/?poll=${poll.id}` : `/scrutin/?id=${poll.id}`;
-            openQrModal(`${location.origin}${sharePath}`, `${formatPollNum(poll.id)} — ${poll.title}`);
-          }
+          if (poll) openQrModal(`${location.origin}/?poll=${poll.id}`, `${formatPollNum(poll.id)} — ${poll.title}`);
         });
       });
 
